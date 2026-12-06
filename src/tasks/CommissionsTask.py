@@ -29,13 +29,20 @@ AUTO_ADVANCE_TIME_OUT = 20
 AUTO_ADVANCE_EXTRA_TIME = 2
 # 「放弃挑战」二次确认弹窗的文字（标题「退出委托」/ 正文「是否结束当前任务？」）：
 # 金圈判据认不出来时用它兜底，判"这一屏是二次确认弹窗"。
-GIVEUP_CONFIRM_RE = re.compile(r'退出委托|是否结束当前任务')
+GIVEUP_CONFIRM_RE = re.compile(r'退出委托|退出副本|退出挑战|是否结束|是否退出|结束当前')
 # 行动抉择弹窗（每小波打完弹出的那个）的「撤离」：弹窗上有一行说明文字
 # 「选择撤离则直接结算当前奖励」，下面才是按钮。图标判据（DISCRIMINATORS 里的
 # ACTION_DIALOG_RETREAT）在实拍上偶尔匹配不上，就用这行文字当兜底判据。
 # 按钮文字 OCR 有时把「撤」认成「撒」，所以按钮正则两个都收。
 RETREAT_PANEL_HINT_RE = re.compile(r'选择撤离|直接结算')
 RETREAT_BUTTON_RE = re.compile(r'[撤撒]离')
+# 结算界面「再次进行」按钮的文字。1.7 的图标模板在云游戏帧上偶尔会漏，
+# 用按钮文字兜底（只 OCR 按钮那一小块，别扫全屏）。
+RESULT_AGAIN_RE = re.compile(r'再次进行|再次挑战')
+# 局内 ESC 菜单底部按钮文字：1.7 实拍「继续游戏 / 设置 / 角色技能 / 放弃挑战」。
+# 图标模板在云帧糊的时候会漏，用这行文字当兜底。
+ESC_MENU_TEXT_RE = re.compile(r'放弃挑战|继续游戏|角色技能')
+GIVEUP_TEXT_RE = re.compile(r'放弃挑战|放弃')
 
 
 class Mission(Enum):
@@ -267,8 +274,50 @@ class CommissionsTask(BaseDNATask):
         return self.find_one('reward_selected', threshold=threshold, box=box)
 
     def find_esc_menu(self, threshold=0):
-        """局内 ESC 菜单（用「设置」齿轮当判据）。"""
-        return self.find_ui(Ui.ESC_MENU_SETTINGS, threshold=threshold)
+        """局内 ESC 菜单：旧版「设置」齿轮和 1.7 新版「放弃挑战」都算。
+
+        1.7 的菜单是「继续游戏 / 设置 / 角色技能 / 放弃挑战」，那个「设置」齿轮在云游戏
+        帧糊时经常匹配不到。以前只认齿轮时，ESC 其实已经把菜单打开了，脚本却以为没打开
+        -> 继续按 ESC 把菜单又关掉，整晚在「开菜单/关菜单」之间循环。
+
+        模板都失败时再用底部按钮条 OCR「放弃挑战 / 继续游戏」兜底，0.5 秒缓存。
+        """
+        found = (self.find_ui(Ui.ESC_MENU_SETTINGS, threshold=threshold)
+                 or self.find_ui(Ui.ESC_MENU_GIVEUP_17, threshold=threshold))
+        if found is not None:
+            return found
+        now = time.time()
+        cache = getattr(self, '_esc_menu_text_cache', None)
+        if cache is not None and now - cache[1] < 0.5:
+            return cache[0]
+        box = self.screen_box('ESC_MENU_BUTTONS')
+        self.draw_boxes(box.name, box, 'blue')
+        texts = self.ocr(box=box, match=ESC_MENU_TEXT_RE)
+        result = texts[0] if texts else None
+        self._esc_menu_text_cache = (result, now)
+        return result
+
+    def find_esc_giveup_17(self, threshold=0):
+        """1.7 局内菜单的「放弃挑战」（用来决定点哪个坐标）。"""
+        return self.find_ui(Ui.ESC_MENU_GIVEUP_17, threshold=threshold)
+
+    def find_esc_giveup_text(self):
+        """OCR 局内菜单底部那一行的「放弃挑战」，直接点文字本身。
+
+        1.7 云帧糊的时候 syr_esc_giveup_17 模板也会漏；这时候如果还退回旧版
+        坐标（y812），点的是新版按钮上方，菜单不会关。直接点 OCR 到的文字最稳。
+        0.5 秒缓存，give_up_mission 每 0.2 秒会重试一次。
+        """
+        now = time.time()
+        cache = getattr(self, '_esc_giveup_text_cache', None)
+        if cache is not None and now - cache[1] < 0.5:
+            return cache[0]
+        box = self.screen_box('ESC_MENU_BUTTONS')
+        self.draw_boxes(box.name, box, 'blue')
+        texts = self.ocr(box=box, match=GIVEUP_TEXT_RE)
+        result = texts[0] if texts else None
+        self._esc_giveup_text_cache = (result, now)
+        return result
 
     def find_reset_confirm(self, threshold=0):
         """屏幕中央确认弹窗的「确定」（用按钮左侧的金圈当判据）。
@@ -287,16 +336,41 @@ class CommissionsTask(BaseDNATask):
         return self.find_reset_confirm(threshold=threshold)
 
     def find_result_again_btn(self, threshold=0):
-        """任务结算界面的「再次进行」按钮（金色环形图标），5 张结算界面位置一致。"""
-        return self.find_ui(Ui.RESULT_AGAIN_BTN, threshold=threshold)
+        """任务结算界面的「再次进行」按钮（金色环形图标 / 按钮文字）。
+
+        1.7 云游戏实拍帧上图标模板偶尔只有 0.7 多，过不了 0.8；这时用按钮
+        「再次进行」文字兜底。返回 OCR 到的文字框即可，点击仍走 COORD.RESULT_AGAIN。
+        文字 OCR 有 0.5 秒缓存：主循环每 0.1 秒调一次，别每帧都跑。
+        """
+        found = self.find_ui(Ui.RESULT_AGAIN_BTN, threshold=threshold)
+        if found is not None:
+            return found
+        now = time.time()
+        cache = getattr(self, '_result_again_text_cache', None)
+        if cache is not None and now - cache[1] < 0.5:
+            return cache[0]
+        box = self.screen_box('RESULT_AGAIN_TEXT')
+        self.draw_boxes(box.name, box, 'blue')
+        texts = self.ocr(box=box, match=RESULT_AGAIN_RE)
+        result = texts[0] if texts else None
+        self._result_again_text_cache = (result, now)
+        return result
 
 
     def open_in_mission_menu(self, time_out=20, raise_if_not_found=False):
         if self.find_esc_menu():
             return True
-        found = self.press_esc_until(self.find_esc_menu, time_out=time_out)
+        # 只做页面级焦点模拟，不点画面中心：菜单已经打开时，中心点击可能把菜单关掉。
+        self.ensure_game_foreground()
+        found = self.press_esc_until(self.find_esc_menu, time_out=time_out,
+                                     confirm_time=4, click_fallback=False)
         if not found:
             self.log_info(f"打不开任务菜单（{time_out:g} 秒超时），任务继续运行")
+            # 留给排查：这一屏到底是什么界面（菜单到底有没有开出来）
+            try:
+                self.screenshot(name='esc_menu_open_failed')
+            except Exception as e:
+                self.log_debug(f"保存 ESC 菜单失败截图失败：{e}")
             # 不要因为一次菜单打不开就停任务；每轮任务只通知一次，日志继续记。
             self.notify_once(
                 "menu_open_failed",
@@ -327,6 +401,8 @@ class CommissionsTask(BaseDNATask):
             elif self.find_result_again_btn():
                 self.click_ui_coord(COORD.RESULT_AGAIN, name="start_mission_again",
                                     after_sleep=0.2, use_safe_move=True, safe_move_box=box)
+                # 文字兜底有 0.5 秒缓存；点完马上清掉，免得下一帧还当成结算页又点一次
+                self._result_again_text_cache = None
                 clicked = True
             elif self.find_manual_select_btn() or self.find_letter_interface() or self.in_team():
                 # in_team() 也算"已进入下一步"：无尽模式可以开游戏内自动确认，
@@ -378,7 +454,14 @@ class CommissionsTask(BaseDNATask):
             self.click_giveup_confirm()
             return False
         if self.find_esc_menu():
-            self.click_ui_coord(COORD.ESC_GIVEUP, name="esc_giveup", after_sleep=0.6)
+            # 优先点 OCR 到的「放弃挑战」文字本身；模板成功就点模板框；
+            # 都没命中再点 1.7 的固定坐标（y855）。不再退回旧版 y812 —— 新版按钮
+            # 上沿没那么高，点 y812 会落空。
+            target = self.find_esc_giveup_17() or self.find_esc_giveup_text()
+            if target is not None:
+                self._click_detected(target, name="esc_giveup", after_sleep=0.6)
+            else:
+                self.click_ui_coord(COORD.SYR_GIVEUP, name="esc_giveup", after_sleep=0.6)
             return False
         # 行动抉择弹窗的「撤离」（点了就直接结算当前奖励）：图标判据没命中时的兜底，
         # 用弹窗上那行说明文字 + 它下面的按钮现算点击位置。
@@ -389,7 +472,9 @@ class CommissionsTask(BaseDNATask):
             return False
         if not self.in_team():
             return True
-        self.press_esc_until(self.find_esc_menu, time_out=3)
+        self.ensure_game_foreground()
+        self.press_esc_until(self.find_esc_menu, time_out=6, confirm_time=3,
+                             click_fallback=False)
         return False
 
     def find_retreat_button(self):

@@ -6,6 +6,7 @@ from ok import Box, Logger, TaskDisabledException
 
 from src.tasks.AutoExpulsion import AutoExpulsion
 from src.tasks.CommissionsTask import Mission
+from src.tasks.DnaMenuNavigationMixin import DnaMenuNavigationMixin
 from src.tasks.fullauto.DungeonActionMixin import DungeonActionMixin
 from src.tasks.fullauto.DungeonActionLogic import (
     MODE_DEFENCE,
@@ -50,18 +51,35 @@ LETTER_FLOW_STALL_TIME_OUT = 45
 # 的持有数是立绘格角上的小角标，容易漏）不该直接撤离。
 LETTER_EXHAUSTED_CONFIRM_SECONDS = 2.0
 
+# 回列表时最多主动按几次 ESC。图2 开始界面按一次就该回图1；第一次常被云游戏吞掉，
+# 允许补一次。再多按就会一级一级往上退：图1 再按一次就是大世界，而大世界认不出任何
+# 判据，以前就是在这里无限按 ESC（实拍日志：每 70 秒一轮「无法继续 -> 按 ESC 20 秒」）。
+MAX_BOARD_ESC_PRESSES = 2
+# 画面既不是列表、也不是任何密函流程界面时，先等这么久让过场/淡入/加载结束；
+# 还认不出来就当已经离开密函流程（多半是大世界），不再按键，只等用户重新打开列表。
+UNKNOWN_SCREEN_SETTLE_SECONDS = 5.0
+
 # 图2 的「自动轮次」开关：开着时标题下面多一行「轮次x/99」。开着会干扰本任务的轮次
 # 计算，所以进图2 时检测到就自动点掉。
 # 开关是那一行**右侧**的滑块（实拍：标题在 x957，亮色滑块 96x27 在 x1452-1548、
-# 和标题同一行；关的时候滑块挪到轨道左边、轨道变暗）。所以按现场 OCR 到的标题行 y，
-# 点固定的 x（1600x900 基准 1500）。
+# 和标题同一行；关的时候滑块挪到轨道左边、轨道变暗）。x 用 1600x900 基准的固定值：
+# 以前按 OCR 到的标题宽度等比算 +543px，标题框宽度抖几十像素就会点到面板外，
+# 2026-12-02 的日志里连续 6 次没关掉、把「自动轮次」留在开着，就是这个问题。
 AUTO_ROUNDS_RE = re.compile(r'轮次\s*\d+\s*/\s*\d+')
-AUTO_ROUNDS_LABEL_RE = re.compile(r'自动轮次')
-# 「自动轮次」四个字在 1600x900 基准约 108px 宽；滑块中心在标题左边缘往右约 543px
-# （实拍：标题 x957 → 滑块中心 x1500）。实际分辨率下按标题实际宽度等比缩放。
-AUTO_ROUNDS_LABEL_W = 108
-AUTO_ROUNDS_SWITCH_DX = 543
+AUTO_ROUNDS_LABEL_RE = re.compile(r'自动(?:轮次|连战)')
+# 1600x900 基准：滑块中心 x1500（标题 x957 右侧 543px）。不同分辨率只按屏幕宽度缩放。
+AUTO_ROUNDS_SWITCH_X = 1500
 AUTO_ROUNDS_SWITCH_W = 60
+AUTO_ROUNDS_SWITCH_H = 24
+# 第一次点固定位置；没关掉再左右/上下各试一次。每次点完都取新帧确认，
+# 别拿上一帧当结果（否则会误以为没关掉，再点一下又把开关打开了）。
+AUTO_ROUNDS_CLICK_DX = (0, -40, 40, -80, 80, 0)
+AUTO_ROUNDS_CLICK_DY = (0, 0, 0, 0, 0, -14)
+AUTO_ROUNDS_ATTEMPTS = len(AUTO_ROUNDS_CLICK_DX)
+
+# 连续放弃挑战失败这么多次就停任务：ESC 菜单判据失效时，以前会每 40~60 秒
+# 再把「放弃挑战」状态机跑一遍，整晚都在局内按 ESC 退不出来。
+MAX_GIVE_UP_FAILURES = 2
 
 # 三种委托混在列表那三栏里，挑的时候按优先级来：驱离 > 探险 > 扼守。
 #   * 驱离：走原来的流程（进本只放技能，不判图不走位）；
@@ -75,7 +93,7 @@ DEFAULT_ROUNDS = 20
 ROUND_CONFIG_KEYS = {MODE_EXPLORATION: "探险轮次", MODE_DEFENCE: "扼守轮次"}
 
 
-class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
+class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsion):
     """全自动「自动开密函」：在委托密函列表里挑任务开密函，一直打到不能再打。
 
     **看列表上有什么就挑什么，优先级 驱离 > 探险 > 扼守**（三种任务混在那三栏里）：
@@ -101,6 +119,8 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
            - 跑满了"刷新倒计时 + 1 分钟容错"这段时间（见下面的计时说明）；
            - 连续 LETTER_FLOW_STALL_TIME_OUT 秒认不出任何密函流程界面（当前委托失效等）；
            - 游戏自己把我们踢回了图1 列表。
+        回列表最多按 MAX_BOARD_ESC_PRESSES 次 ESC；认不出界面时改走菜单导航
+        （确实在大世界才按 ESC 开菜单），不再盲目连按。
       4) 三栏都没有可打的任务时，读图1 右下角倒计时等刷新再扫一遍；
          「等待刷新」关掉则直接结束任务。
 
@@ -113,7 +133,8 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
       「刷新密函委托xx分xx秒」（图2 优先）。跑的时间 = 读到的 xx分xx秒 **再加 1 分钟容错**，
       也就是界面上写 xx分xx秒 就跑 xx+1分xx秒。到点回图1，重新读、重新算、再跑下一轮。
       到点时如果人还在本里，就先打完这一局（不半路硬拽出来），一离开局内马上回图1
-      —— 最多多打一局；每局本身还有「超时时间」上限兜底。
+      —— 最多多打一局；每局本身还有「超时时间」上限兜底。刷新后列表不一定还有能打的
+      委托，所以在手里的这一局要尽量打完。
       至少要已经打过一局才认这个时间，避免单次 OCR 读错就在两屏之间空转。
 
     不要把游戏丢在界面上一动不动：
@@ -127,6 +148,9 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
       实测（2026-10-06）：59 / 48 / 30 分钟的空窗都活下来了，只有一段在 30~59 分钟之间
       断掉，所以阈值不是固定的 30 分钟；默认 10 分钟是按最坏情况留的余量。
       保活点进图2 后如果没退回来，_picked_drive_away 会拦住"顺手把随便一个委托开了"。
+      撤离后如果落在大世界，会自己按 大世界 -> ESC 菜单(点「历练」) -> 委托页(点
+      「委托密函」) 走回图1；日常奖励没清时「历练」会先进「备忘手记」页（图5），
+      先点最上面的「委托」再点「委托密函」。
 
     实现上直接继承 AutoExpulsion：局内的走位/技能/密函选择/密函奖励完全复用，
     这里只加"图1 选任务"和"图1 <-> 图2 的往返判断"。界面判据与坐标见 src/dna_ui/Defs.py。
@@ -188,6 +212,17 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
         self._walked_this_mission = False
         # 到刷新时间了、但这一轮次还没打完：打完再回列表（探险/扼守用）
         self._leave_after_rounds = False
+        # 已经离开密函流程（多半是刷新/被踢回了大世界）：进入菜单导航状态，
+        # 免得在大世界里盲目按 ESC
+        self._lost_flow = False
+        # 大世界按 ESC 开菜单的冷却（OCR 漏读时别把菜单开了又关）
+        self._last_world_esc = 0
+        # 这次回到委托页有没有先点过最上面的「委托」（点委托密函前的保险）
+        self._top_commission_clicked = False
+        # 这一局在结算界面有没有计过轮次（防止同一结算页每帧重复 +1）
+        self._round_result_counted = False
+        # 这次退出/撤离是本任务主动发起的：结算界面不再补"最后一轮"
+        self._leaving_mission = False
         # 图2 的「自动轮次」是否已确认关掉；没确认前在图2 上（点「选择密函」之前）反复查
         self._auto_rounds_off_confirmed = False
         self._next_auto_rounds_check = 0
@@ -199,6 +234,10 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
         self._letter_exhausted_since = 0
         # get_round_info 用它给"这一次行动抉择只数一次"去重
         self._round_counted = False
+        # 连续几次「放弃挑战」没退出去：到上限就停任务，别在局内无限按 ESC
+        self._give_up_failures = 0
+        # 给 recoverable_stop 用：这是本任务自己判定卡死要停，不是用户按停止的
+        self._force_stop = False
         # 「自动驱离」在自己 do_run 里初始化这个计数器，这里覆盖了 do_run 就得自己补上，
         # 否则继承来的 handle_in_mission 执行 self.count += 1 时会 AttributeError。
         self.count = 0
@@ -208,10 +247,24 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
     # ------------------------------------------------------------------
     def do_run(self):
         self.init_all()
+        # 上一次运行如果是因为连续退不出副本被强制停掉的，重新开始时把这两个标志清掉
+        self._force_stop = False
+        self._give_up_failures = 0
+        self.count = 0
         self.load_char()
         self.wait_for_start_state()
         while True:
+            # 已经离开了密函流程（可能回到了大世界）：只等用户/游戏回到列表或开始界面。
+            # 这里绝不能继续按 ESC —— 大世界里 ESC 只会开关主菜单，永远回不到列表。
+            # 必须放在 in_team() 前面：大世界也挂着自己的 HUD（等级/终结技），
+            # in_team() 在大世界可能为真，先判它就会继续跑局内逻辑（超时 -> 放弃挑战
+            # -> 不停按 ESC）。
+            if self._lost_flow:
+                self.wait_letter_flow_back()
+                continue
+
             if self.in_team():
+                self._lost_flow = False
                 self._entered_mission = True
                 self.handle_in_mission()
                 self.sleep(0.1)
@@ -265,8 +318,32 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
             self._walked_this_mission = False
         return super().handle_mission_interface(stop_func=stop_func)
 
+    def give_up_mission(self, timeout=0):
+        """放弃挑战：连续失败 MAX_GIVE_UP_FAILURES 次就停任务。
+
+        正常只要一次就能退（ESC -> 放弃挑战 -> 二次确认）。但云游戏断线、键盘焦点
+        丢了、或界面判据又失效时，give_up_mission 会每轮都超时，上层又立刻再来
+        一次 —— 实拍日志从 02:07 一直按 ESC 到 06:39。这里给连续失败封顶，避免
+        整晚在局内空转；停任务前响铃 + 弹一次通知。
+        """
+        if super().give_up_mission(timeout=timeout):
+            self._give_up_failures = 0
+            return True
+        self._give_up_failures += 1
+        if self._give_up_failures >= MAX_GIVE_UP_FAILURES:
+            self._force_stop = True
+            message = (f"连续 {self._give_up_failures} 次放弃挑战失败"
+                       "（ESC 菜单打不开/退不出副本），先停止任务，避免一直按 ESC")
+            self.log_info_notify(message)
+            self.soundBeep()
+            raise TaskDisabledException
+        self.log_info(f"放弃挑战失败（第 {self._give_up_failures} 次），稍后重试")
+        self.sleep(1)
+        return False
+
     def handle_mission_start(self):
         """任务开始：探险/扼守先判图 + 走位再等开战；驱离沿用原行为（睡 2 秒）。"""
+        self._give_up_failures = 0
         if not self.is_walk_mode():
             return super().handle_mission_start()
         self.walk_when_entered()
@@ -321,6 +398,26 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
         self._round_counted = False
         self.update_rounds_info()
 
+    def account_result_round(self):
+        """结算界面收工：补计"最后一波没出行动抉择"的那一轮，再把这一局计入总数。
+
+        第 N 波打完有时直接进结算、不出行动抉择，get_round_info 没机会跑，
+        current_round 会少 1；少这一轮会让后面的轮次一直对不上（打到持有数也不停）。
+        本任务自己撤离/放弃的那一局不补：进结算前已经在行动抉择里计过了。
+        """
+        if self._round_result_counted:
+            return
+        self._round_result_counted = True
+        # _round_counted=True 表示刚在行动抉择里数过这一波（结算紧跟弹窗），别重复加；
+        # False 才说明是打完最后一波直接进的结算，这一轮要补上。
+        if not self._leaving_mission and not self._round_counted:
+            cap = self.rounds_this_mission()
+            if self.current_round < cap:
+                self.current_round += 1
+                self.info_set("当前轮次", self.current_round)
+                self.log_info(f"结算界面补计最后一轮：{self.current_round}/{cap}")
+        self.account_mission_rounds()
+
     def update_rounds_info(self):
         """信息栏「轮次计算」那一栏：已打/轮次上限（持有数，读不到就显示 ?）。
 
@@ -340,25 +437,164 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
 
         撤离本身走 CommissionsTask.quit_mission（和委托副本同一套状态机：行动抉择点
         「撤离」/ ESC 菜单点「放弃挑战」+ 二次确认「确定」）；这里只负责之后那几步：
-        结算界面点「退出委托」、图2 开始界面按 ESC，直到回到图1 列表。
+        结算界面点「退出委托」-> 图4（就是「选择密函」页，不用再按 ESC）。
+
+        回不去（多半是委托刷新/被踢回大世界）就进入 _lost_flow，不再按 ESC。
         """
+        self._leaving_mission = True
         self.log_info("撤离：回委托密函列表")
         self.quit_mission()
-        deadline = time.time() + 30
+        if self.press_esc_back_to_board(time_out=30):
+            self.log_info("已经回到委托密函列表")
+            return True
+        self.enter_lost_flow("撤离副本后没能回到委托密函列表")
+        return False
+
+    def _board_arrived(self):
+        """回到图1 列表后的状态清理：下一把必须重新从列表挑任务。"""
+        self._entered_mission = False
+        self._picked_drive_away = False
+        self._lost_flow = False
+        self._top_commission_clicked = False
+        self._round_result_counted = False
+        self._leaving_mission = False
+        self._give_up_failures = 0
+        return True
+
+    def press_esc_back_to_board(self, time_out=20):
+        """从结算/图2 回图1：只在认得出「还能往上退」的界面才按 ESC。
+
+        结算界面点「退出委托」直接回图4（「选择密函」页），不用按 ESC；
+        只有停在新任务的开局界面/密函选择弹窗时才按 ESC（最多 MAX_BOARD_ESC_PRESSES 次）。
+        画面认不出来（过场、大世界、云游戏遮罩）时只等不按：大世界里 ESC 只会开关
+        主菜单，多按几下还会把游戏从列表再退一层，以前就是在这里无限空转。
+        """
+        deadline = time.time() + time_out
+        esc_presses = 0
+        unknown_since = None
+        # 页面级焦点模拟一次，别在循环里反复点画面中心（菜单开着时中心点击会把它关掉）
+        self.ensure_game_foreground()
         while time.time() < deadline:
             if self.is_letter_board(force=True):
-                self._entered_mission = False
-                self.log_info("已经回到委托密函列表")
-                return True
+                return self._board_arrived()
             if self.find_result_again_btn():
                 # 结算界面：点「退出委托」回列表
                 self.click_ui_coord(COORD.RESULT_QUIT, name="letter_result_quit", after_sleep=1)
+                unknown_since = None
                 continue
-            # 图2 开始界面（或过场）：按 ESC 回列表（共用焦点兜底）
-            if self.press_esc_until(self.is_letter_board, time_out=3, click_fallback=False):
-                self._entered_mission = False
-                return True
-        self.notify_stuck("撤离副本超时，没能回到委托密函列表")
+            if self.confirm_giveup_dialog():
+                # 撤离时留下的「放弃挑战」二次确认：点确定，别等它超时
+                self.click_giveup_confirm()
+                unknown_since = None
+                continue
+            # 正常不会走到这里：结算点「退出委托」就直接回图4（选择密函页）。
+            # 只有停在新任务的开局界面、或密函选择弹窗时，才按 ESC 往上一页退。
+            if self.find_start_interface() or self.find_letter_interface():
+                unknown_since = None
+                if esc_presses >= MAX_BOARD_ESC_PRESSES:
+                    # 按过了还停在这一页：可能是画面/焦点问题，不再加按
+                    self.sleep(0.5)
+                    continue
+                self.release_pointer_lock()
+                self.release_modifiers()
+                esc_presses += 1
+                self.send_key("esc", down_time=0.12)
+                self.wait_until(self.is_letter_board, time_out=2, raise_if_not_found=False)
+                continue
+            if self.find_esc_menu():
+                # 还停在局内 ESC 菜单：走统一撤离状态机点「放弃挑战」
+                self.leave_mission_once()
+                unknown_since = None
+                continue
+            # 认不出任何密函界面：先等过场结束，等不到就放弃按键，交给 wait_letter_flow_back
+            if unknown_since is None:
+                unknown_since = time.time()
+            elif time.time() - unknown_since >= UNKNOWN_SCREEN_SETTLE_SECONDS:
+                return False
+            self.sleep(0.3)
+        return self.is_letter_board(force=True) and self._board_arrived()
+
+    def enter_lost_flow(self, reason):
+        """离开密函流程（多半到了大世界）：停掉盲目 ESC，改走菜单导航回列表。"""
+        if not self._lost_flow:
+            self._lost_flow = True
+            self.log_info(reason + "，改用菜单导航回委托密函列表")
+        self.notify_stuck(reason + "，正在用菜单导航自己走回委托密函列表")
+
+    def scan_commission_tabs(self):
+        """委托页的子页签条（图3/图5）：返回 («委托密函»框, 日常奖励页框)。"""
+        box = self.screen_box('COMMISSION_SUBTABS')
+        self.draw_boxes(box.name, box, 'blue')
+        items = self.ocr(box=box, match=None)
+        letter_tab = next((item for item in items if '委托密函' in item.name), None)
+        daily_tab = next((item for item in items
+                          if '备忘手记' in item.name or '入门指南' in item.name), None)
+        return letter_tab, daily_tab
+
+    def wait_letter_flow_back(self):
+        """离开密函流程后自己走回图1。
+
+        正常回列表（不经过主菜单/大世界）：局内 ESC 菜单 -> 放弃挑战/退出结算 ->
+        结算界面 -> 点「退出委托」-> 图4（就是「选择密函」页，不用再按 ESC）。
+        委托页、主菜单、大世界 ESC 只是"已经停在那里"时的兜底（启动时/被游戏踢出去），
+        不是每次回列表都要走的一步。
+
+        委托页先用最上层「委托」当保险，再直接点「委托密函」子页签；日常奖励没清时
+        点完「委托」就会回到「委托/夜航手册/委托密函/悬赏委托」这一页，不用 D 翻页。
+        """
+        if self.is_letter_board(force=True):
+            self.log_info("已经回到委托密函列表，继续")
+            return self._board_arrived()
+        if self.in_letter_flow_screen(include_esc_menu=False):
+            self.log_info("已经回到密函流程，先退回列表重新挑任务")
+            self._lost_flow = False
+            # 这个开始界面不是本任务挑的，必须回列表重新选，别顺手开打
+            self._picked_drive_away = False
+            return True
+
+        if self.find_esc_menu():
+            # 还在局内 ESC 菜单：走统一撤离状态机点「放弃挑战」，别拿 ESC 关菜单
+            self.log_info("还在局内 ESC 菜单，点「放弃挑战」")
+            self.leave_mission_once()
+            self.sleep(0.6)
+            return False
+
+        letter_tab, daily_tab = self.scan_commission_tabs()
+        # 点「委托密函」之前先把最上面的「委托」点一次当保险：图5 的子页签可能停在
+        # 「入门指南/备忘手记」，先回到委托大类再找委托密函更稳。每个委托页只点一次。
+        if (letter_tab is not None or daily_tab is not None) and not self._top_commission_clicked:
+            top_tab = self.find_top_nav_tab('委托')
+            if top_tab is not None:
+                self.log_info("委托页：先点最上面的「委托」当保险")
+                self.click_box_random(top_tab, after_sleep=1.0)
+                self._top_commission_clicked = True
+                return False
+        if letter_tab is not None:
+            self.log_info("委托界面：点「委托密函」")
+            self.click_box_random(letter_tab, after_sleep=1.2)
+            return False
+        if daily_tab is not None:
+            # 已经点过最上面的「委托」还停在这里：说明子页签没切过去，等它自己切
+            self.log_info("委托界面还停在「%s」，等顶部「委托」切回委托页" % daily_tab.name.strip())
+            self.sleep(0.8)
+            return False
+
+        is_menu, li_li = self.scan_main_menu()
+        if is_menu and li_li is not None:
+            self.log_info("大世界菜单：点「历练」")
+            self.click_box_random(li_li, after_sleep=1.2)
+            self._top_commission_clicked = False
+            return False
+
+        # 确实在大世界（右上角 UI 模板命中）才 ESC 开菜单；其它认不出的画面只等
+        if self.is_open_world():
+            self.press_esc_to_main_menu()
+            return False
+
+        now = time.time()
+        if now - self._last_stuck_notify >= STUCK_NOTIFY_INTERVAL_SECONDS:
+            self.notify_stuck("已离开密函流程，暂时认不出界面，不按键，等画面恢复")
+        self.sleep(1)
         return False
 
     def finish_letter_round(self):
@@ -371,6 +607,8 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
         self._walked_this_mission = False
         played = max(0, self.current_round)
         self.account_mission_rounds()
+        # 这一局的轮次已经在行动抉择里计过了，结算界面别再加一次
+        self._round_result_counted = True
         if self._leave_after_rounds:
             self._leave_after_rounds = False
             self.log_info("本轮次打完（已到刷新时间），回列表重新选择")
@@ -386,6 +624,7 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
         self.log_info(f"本局已打 {played} 轮{tail}，撤离到结算界面重新开始")
         try:
             if self.in_team() or self.find_action_dialog_retreat():
+                self._leaving_mission = True
                 self.quit_mission()
         except Exception as e:
             self.log_info(f"撤离失败（{e}），回列表重新选择")
@@ -394,19 +633,18 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
         return False
 
     def wait_for_start_state(self, time_out=300):
-        """等界面处于能开工的状态：图1 列表、图2 开始界面，或结算界面（这一局还没退）。
+        """启动时认图4 列表、图2 开始界面或结算界面；认不出就交给菜单导航自己走。
 
-        从大世界/主菜单怎么打开委托密函列表不由本任务管（用户会先自己打开列表），
-        所以启动时如果三个界面都认不到，就提示用户先打开列表再启动。
+        不再要求用户先手动打开「委托密函」：大世界启动时按 ESC -> 历练 -> 委托密函
+        走回去（见 wait_letter_flow_back）；其它认不出的画面只等，不盲目按键。
+        time_out 保留参数兼容旧调用，已经不需要在这里等用户手动开界面。
         """
         if self.is_letter_board() or self.find_start_interface() or self.find_result_again_btn():
             return True
-        self.log_info_notify("请先打开「委托密函」列表（角色 / 武器 / 魔之楔 三栏）再启动本任务")
+        self.log_info_notify("启动时没认出委托密函界面，自动按 "
+                             "大世界 -> ESC 菜单 -> 历练 -> 委托密函 走回去")
         self.soundBeep()
-        if not self.wait_until(lambda: self.is_letter_board() or self.find_start_interface()
-                               or self.find_result_again_btn(),
-                               time_out=time_out, raise_if_not_found=False):
-            raise Exception("等待「委托密函」列表超时，请先打开该界面再启动任务")
+        self._lost_flow = True
         return True
 
     # ------------------------------------------------------------------
@@ -434,6 +672,7 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
         deadline_hit_logged = False
         while True:
             try:
+                now = time.time()
                 if self.in_team():
                     self._entered_mission = True
                     last_flow_time = time.time()
@@ -453,7 +692,7 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
 
                 # 游戏自己把我们踢回列表了（刷新后当前委托失效等）
                 if self.is_letter_board():
-                    self._entered_mission = False
+                    self._board_arrived()
                     self.log_info("已经回到委托密函列表")
                     return
 
@@ -469,7 +708,6 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
                 else:
                     self._letter_exhausted_since = 0
 
-                now = time.time()
                 # 至少要打过一局才认这个刷新时间：图2 那串倒计时只读得到一次，读错了不至于空转
                 # 探险/扼守不在本外直接回列表：它们的到点是"打完当前这一轮次再回"（见上面
                 # _leave_after_rounds + letter_stop_func），半路把副本丢下会丢奖励。
@@ -487,6 +725,7 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
 
                 if self._leave_after_rounds and self.find_result_again_btn():
                     # 到刷新时间了，且这一局也打完了（结算界面）：回列表重新选
+                    self.account_result_round()
                     self.log_info("本轮次打完（已到刷新时间），回列表重新选择")
                     self._leave_after_rounds = False
                     self.leave_to_board()
@@ -495,11 +734,14 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
                 if self._entered_mission and self.find_result_again_btn():
                     # 一局结束（结算界面）：先把这一局算进"这一栏已打多少轮"
                     if self.is_walk_mode():
-                        # 探险/扼守：一局里能打好几波，按 get_round_info 数到的轮次累加
-                        self.account_mission_rounds()
+                        # 探险/扼守：最后一波可能直接进结算、没有行动抉择，
+                        # account_result_round 会把少掉的那一轮补上再累加
+                        self.account_result_round()
                     else:
                         # 驱离：没有「行动抉择」那种波次信号，一进结算界面就算打了一轮
-                        self.account_drive_away_round()
+                        if not self._round_result_counted:
+                            self._round_result_counted = True
+                            self.account_drive_away_round()
                     # 累计到持有数上限就回列表，否则接着点「再次进行」打下一局
                     if self.entry_rounds_full():
                         self.log_info(f"这一栏已累计打满 {self._entry_rounds_done}/"
@@ -513,6 +755,9 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
                     self._next_auto_rounds_check = now + 2
                     if self.ensure_auto_rounds_off():
                         self._auto_rounds_off_confirmed = True
+                    else:
+                        # 没关掉别每 2 秒点一遍：会反复 toggle 开关。隔 15 秒再试。
+                        self._next_auto_rounds_check = now + 15
 
                 status = self.handle_mission_interface(stop_func=self.letter_stop_func)
                 if status == Mission.STOP:
@@ -531,6 +776,8 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
                     # 等进局内别抛异常：加载慢时 in_team 晚几秒认出来，抛出去会把任务打死
                     self.wait_until(self.in_team, time_out=30, raise_if_not_found=False)
                     self.init_all()
+                    self._round_result_counted = False
+                    self._leaving_mission = False
                     self._entered_mission = True
                     self.handle_mission_start()
                     # 顺手重读一次刷新倒计时（只有回到图2 时才读得到，读不到就沿用原来的）
@@ -551,10 +798,13 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
         TaskDisabledException 有两个来源：
           * 用户在界面上停止任务 —— executor.check_enabled 会先把 current_task 清成
             None 再抛，这种必须继续往上抛、让任务真的结束；
+          * 本任务连续放弃挑战失败、置了 _force_stop —— 也必须结束，不然会继续按 ESC；
           * start_mission 点了开始但界面一直不往前走、20 秒后主动放弃这一局
             （"任务无法继续"）—— 那种只是这一局没开成，吞掉它、回列表重选继续跑。
         任务真结束的代价是游戏被丢在界面上没人管，云游戏那边时间一长就掉线。
         """
+        if getattr(self, '_force_stop', False):
+            return False
         return self.executor.current_task is not None
 
     def letter_exhausted(self):
@@ -569,30 +819,30 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
         return not self.ocr(box=box, match=DIGIT_RE)
 
     def leave_letter_start(self, time_out=20):
-        """从图2 离开回图1：结算界面点「退出委托」，其它情况按 ESC 返回。"""
+        """从图2 离开回图1：结算界面点「退出委托」，图2 按 ESC 返回。
+
+        回不去就进入 _lost_flow，改走菜单导航（大世界 -> ESC -> 历练 -> 委托密函），
+        不再像以前那样把 ESC 按满 20 秒。
+        """
         # 不管这次能不能回到列表，都把图1 上那个刷新时刻作废：它已经用过了，
         # 留着会让下一轮内层循环"一进去就到点"，在两屏之间来回空转。
         self._board_deadline = None
+        self._leaving_mission = True
         if self.is_letter_board(force=True):
-            self._entered_mission = False
+            return self._board_arrived()
+        if self.press_esc_back_to_board(time_out=time_out):
             return True
-        deadline = time.time() + time_out
-        while time.time() < deadline:
-            if self.find_result_again_btn():
-                self.click_ui_coord(COORD.RESULT_QUIT, name="letter_result_quit", after_sleep=1)
-            elif self.press_esc_until(self.is_letter_board, time_out=3, click_fallback=False):
-                self._entered_mission = False
-                return True
-            if self.wait_until(self.is_letter_board, time_out=2, raise_if_not_found=False):
-                self._entered_mission = False
-                return True
-        # 回不去列表通常意味着画面已经不对劲了（云游戏断线后就是这种表现），
-        # 这里带限频地提醒一下，别让你几小时后才发现脚本一直在空转。
-        self.notify_stuck("没能返回委托密函列表，请检查界面是否正常")
+        # 回不去列表通常意味着已经离开了密函流程（刷新/被踢回大世界）或云游戏断线了。
+        # 带限频地提醒一下，然后只等不按，别在大世界里一直按 ESC。
+        self.enter_lost_flow("没能返回委托密函列表")
         return False
 
-    def in_letter_flow_screen(self):
-        """当前是不是密函流程里某个能认出来的界面（用来判断这一栏还打不打得了）。"""
+    def in_letter_flow_screen(self, include_esc_menu=True):
+        """当前是不是密函流程里某个能认出来的界面（用来判断这一栏还打不打得了）。
+
+        include_esc_menu=False 时不算局内 ESC 菜单：大世界的主菜单可能也有形似的图标，
+        用它判断"已经回到密函流程"会误点「放弃挑战」。
+        """
         return bool(self.find_start_interface()
                     or self.find_result_again_btn()
                     or self.find_letter_interface()
@@ -600,7 +850,7 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
                     or self.find_letter_reward_btn()
                     or self.find_action_dialog_continue()
                     or self.find_action_dialog_retreat()
-                    or self.find_esc_menu())
+                    or (include_esc_menu and self.find_esc_menu()))
 
     def start_screen_refresh_deadline(self):
         """读图2 右上角「刷新密函委托xx分xx秒」，换算成"跑完该跑的时间"的绝对时刻。"""
@@ -763,7 +1013,9 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
         self._click_detected(target, name="keepalive_task", after_sleep=0.8)
         # 不管点进去成没成，都按一下 ESC 收尾：进去了就返回列表，没点动也无害
         self.wait_until(self.find_start_interface, time_out=5, raise_if_not_found=False)
-        if not self.press_esc_until(self.is_letter_board, time_out=8, click_fallback=False):
+        if self.is_letter_board(force=True):
+            return
+        if not self.press_esc_back_to_board(time_out=8):
             self.log_info("保活后没能直接回到列表")
 
     def pick_drive_away(self):
@@ -820,6 +1072,8 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
                 # 要等下一波 get_round_info 才会更新。
                 self.info_set("当前轮次", 0)
                 self._round_counted = False
+                self._round_result_counted = False
+                self._leaving_mission = False
                 # 轮次计数归零之后再刷「轮次计算」（顺序反了会带上上一栏的旧轮次）
                 self.update_rounds_info()
                 self._next_refresh_check = None
@@ -832,10 +1086,19 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
                 self.wait_until(self.find_start_interface, time_out=5, raise_if_not_found=False)
                 # 图2 上先关「自动轮次」（开着会干扰轮次计算）；没确认到就交给主循环再查
                 self._auto_rounds_off_confirmed = self.ensure_auto_rounds_off()
+                if not self._auto_rounds_off_confirmed:
+                    self._next_auto_rounds_check = time.time() + 15
                 return True
         return False
 
     # ---- 图2 的「自动轮次」开关 ----
+    def refresh_auto_rounds_frame(self):
+        """取一帧新画面；拿旧帧判断开关状态会把已经关掉的开关又点开。"""
+        try:
+            self.next_frame()
+        except Exception as e:
+            self.log_info(f"取新帧失败（{e}），继续用当前帧")
+
     def find_auto_rounds(self):
         """图2 的「自动轮次」：返回 (是不是开着, 标题框)。
 
@@ -850,21 +1113,30 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
         self.draw_boxes('letter_auto_rounds_state', state_box, 'blue')
         if self.ocr(box=state_box, match=AUTO_ROUNDS_RE):
             return True, lb
-        if lb is not None and (lb.y - label_box.y) < label_box.height * 0.5:
+        # 用 0.42 而不是 0.5：OCR 框有 jitter，卡在正中间时会把"关着"误判成"开着"，
+        # 下一次点击反而把开关打开。
+        if lb is not None and (lb.y - label_box.y) < label_box.height * 0.42:
             return True, lb
         return False, lb
 
-    def ensure_auto_rounds_off(self, attempts=3):
+    def ensure_auto_rounds_off(self, attempts=AUTO_ROUNDS_ATTEMPTS):
         """把「自动轮次」关掉：返回 True 表示现在是关的（本来就关、或这次关掉了）。
 
         开关是「自动轮次」那一行右侧的滑块；标题位置会随开/关上下移（约 95px），所以
-        按现场 OCR 到的标题框算点击位置：y 取标题中心，x = 标题左边 + 固定距离（按标题
-        宽度等比缩放，适配不同分辨率）。点一次没关掉，就沿滑块左右再试两次。
+        按现场 OCR 到的标题框取 y；x 用 1600x900 基准的固定值（只按屏幕宽度缩放），
+        不再拿标题 OCR 框宽度去乘 —— 宽度抖一点就会点到面板外。
+        每次点完都取新帧再确认；没关掉才换一个横向位置重试。
         """
+        self.refresh_auto_rounds_frame()
         on, _ = self.find_auto_rounds()
         if not on:
             return True
-        for attempt, dx in enumerate((0, -30, 30)[:attempts]):
+        # 单测/未连接设备时 width 可能是 0，按基准分辨率兜底
+        screen_w = self.width or 1600
+        screen_h = self.height or 900
+        switch_x = int(screen_w * AUTO_ROUNDS_SWITCH_X / 1600.0)
+        for attempt in range(attempts):
+            self.refresh_auto_rounds_frame()
             on, lb = self.find_auto_rounds()
             if not on:
                 self.log_info("已关闭「自动轮次」")
@@ -872,15 +1144,23 @@ class AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion):
             if lb is None:
                 self.log_info("「自动轮次」开着，但没读到标题位置，跳过")
                 return False
-            scale = lb.width / AUTO_ROUNDS_LABEL_W if AUTO_ROUNDS_LABEL_W else 1.0
-            cx = int(lb.x + AUTO_ROUNDS_SWITCH_DX * scale) + int(dx * scale)
-            cy = lb.y + lb.height // 2
-            switch = Box(cx - AUTO_ROUNDS_SWITCH_W // 2, cy - 12,
-                         AUTO_ROUNDS_SWITCH_W, 24, 0.99, 'auto_rounds_switch')
+            dx = AUTO_ROUNDS_CLICK_DX[attempt % len(AUTO_ROUNDS_CLICK_DX)]
+            dy = AUTO_ROUNDS_CLICK_DY[attempt % len(AUTO_ROUNDS_CLICK_DY)]
+            cx = switch_x + int(dx * screen_w / 1600.0)
+            cy = lb.y + lb.height // 2 + int(dy * screen_h / 900.0)
+            half_w = AUTO_ROUNDS_SWITCH_W // 2
+            half_h = AUTO_ROUNDS_SWITCH_H // 2
+            cx = min(max(cx, half_w + 2), screen_w - half_w - 2)
+            cy = min(max(cy, half_h + 2), screen_h - half_h - 2)
+            switch = Box(cx - half_w, cy - half_h,
+                         AUTO_ROUNDS_SWITCH_W, AUTO_ROUNDS_SWITCH_H, 0.99, 'auto_rounds_switch')
             self.draw_boxes(switch.name, switch, 'green')
             self.log_info(f"检测到「自动轮次」开着，点开关关掉（第 {attempt + 1} 次，"
-                          "开着会干扰轮次计算）")
-            self.click_box_random(switch, after_sleep=0.8)
+                          f"标题 x={lb.x} w={lb.width} y={lb.y} -> 点 ({cx},{cy})）")
+            self.click_box_random(switch, down_time=0.05, after_sleep=1.0)
+            # 点完再等半秒让 UI 动画走完；下一轮会先取新帧再判断
+            self.sleep(0.3)
+        self.refresh_auto_rounds_frame()
         if not self.find_auto_rounds()[0]:
             self.log_info("已关闭「自动轮次」")
             return True

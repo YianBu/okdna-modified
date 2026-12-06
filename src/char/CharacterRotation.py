@@ -97,6 +97,10 @@ MODE_ROTATIONS = {
         "伊薇": CHARACTER_ROTATIONS["伊薇/迷津"],
         "止流": CHARACTER_ROTATIONS["止流/迷津"],
     },
+    "drive": {
+        # 驱离直接用测试板块「角色循环」里的「伊薇/戏剧」手法，下拉显示为「伊薇」。
+        "伊薇": CHARACTER_ROTATIONS["伊薇/戏剧"],
+    },
 }
 
 

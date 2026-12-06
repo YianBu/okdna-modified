@@ -208,6 +208,7 @@ config = {
         "group:日常": "icons/groups/daily.svg",
         "group:活动": "icons/groups/activity.svg",
         "group:休闲": "icons/groups/leisure.svg",
+        "group:小工具": "icons/groups/tools.svg",
         "group:任务设定": "gear",
         "group:测试": "bug",
     },
@@ -216,6 +217,7 @@ config = {
         "onetime": {"light": "#087C70", "dark": "#72D9CC"},
         "trigger": {"light": "#AC3652", "dark": "#F09AA8"},
         "group:任务设定": {"light": "#8C651A", "dark": "#E8C27C"},
+        "group:小工具": {"light": "#1B6C8C", "dark": "#7FD3EA"},
         "group:测试": {"light": "#AC3652", "dark": "#F09AA8"},
     },
     "template_matching": {
@@ -252,6 +254,7 @@ config = {
         ["src.tasks.AutoHedge", "AutoHedge"],
         # 全自动（活动）
         ["src.tasks.fullauto.AutoMijinTask", "AutoMijinTask"],
+        ["src.tasks.fullauto.AutoDarkTask", "AutoDarkTask"],
         ["src.tasks.fullauto.AutoLetterOpenTask", "AutoLetterOpenTask"],
         ["src.tasks.fullauto.AutoTheatreTask", "AutoTheatreTask"],
         ["src.tasks.fullauto.AutoHuntMoonTask", "AutoHuntMoonTask"],
@@ -260,6 +263,8 @@ config = {
         ["src.tasks.fullauto.AutoFishTask_Leisure", "AutoFishTask_Leisure"],
         ["src.tasks.fullauto.AutoFishTask", "AutoFishTask"],
         ["src.tasks.AutoSkill", "AutoSkill"],
+        # 小工具
+        ["src.tasks.fullauto.EquipmentFilterTask", "EquipmentFilterTask"],
         # 测试
         ["src.tasks.fullauto.CharacterRotationTestTask", "CharacterRotationTestTask"],
         ["src.tasks.fullauto.AutoRecordTask", "AutoRecordTask"],

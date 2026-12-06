@@ -7,6 +7,7 @@ from src.dna_ui.Defs import COORD
 from src.tasks.DNAOneTimeTask import DNAOneTimeTask
 from src.tasks.BaseCombatTask import BaseCombatTask
 from src.tasks.CommissionsTask import CommissionsTask
+from src.tasks.DnaMenuNavigationMixin import DnaMenuNavigationMixin
 from src.char.CharacterRotation import CHARACTER_ROTATIONS, rotations_for
 from src.char.CharacterRotationMixin import CharacterRotationMixin
 
@@ -85,7 +86,16 @@ LV_MIN_BOTTOM_RATIO = 0.9  # 框底要落在屏高下面 10% 以内
 
 # 整屏 OCR 的节流间隔（秒）：OCR 本身比这慢时以 OCR 为准
 OCR_INTERVAL = 0.5
-class AutoMijinTask(CharacterRotationMixin, DNAOneTimeTask, CommissionsTask, BaseCombatTask):
+
+# ---- 从大世界走进迷津入口 ----
+# 大世界判据在 DnaMenuNavigationMixin.is_open_world()：右上角那排图标里的音乐图标
+# 模板（局内同位置是别的按钮）；迷津局内也有左下角 Lv.xx，光看等级会误把大世界当局内。
+TEXT_MIJIN_NAV = "歧路足音"       # 最上层页签
+TEXT_MIJIN_GO = "前往"             # 图6 迷津卡片右下角
+
+
+class AutoMijinTask(DnaMenuNavigationMixin, CharacterRotationMixin, DNAOneTimeTask, CommissionsTask,
+                    BaseCombatTask):
     character_config_key = "使用角色"
     """全自动「迷津」（肉鸽模式）。
 
@@ -160,6 +170,8 @@ class AutoMijinTask(CharacterRotationMixin, DNAOneTimeTask, CommissionsTask, Bas
         self.sequence_settled = False
         self.total_spinline = 0
         self.settlement_counted = False
+        # 从大世界走回迷津入口：ESC 开菜单的冷却
+        self._last_world_esc = 0
 
     def run(self):
         DNAOneTimeTask.run(self)
@@ -208,10 +220,13 @@ class AutoMijinTask(CharacterRotationMixin, DNAOneTimeTask, CommissionsTask, Bas
                 self.handle_close_popup()
             elif self.round_timed_out():
                 self.handle_timeout()
+            elif self.in_mijin_mission() and self.is_open_world():
+                # 大世界也有左下角 Lv.xx（还没进迷津）：先走进口，别在城里放技能
+                self.handle_entry_navigation()
             elif self.in_mijin_mission():
                 self.handle_in_mission()
             else:
-                self.sleep(0.3)
+                self.handle_entry_navigation()
             self.sleep(0.1)
 
     # ------------------------------------------------------------------
@@ -390,6 +405,31 @@ class AutoMijinTask(CharacterRotationMixin, DNAOneTimeTask, CommissionsTask, Bas
                 if needle in box.name:
                     return box
         return None
+
+    # ------------------------------------------------------------------
+    # 从大世界走进迷津入口
+    # ------------------------------------------------------------------
+
+    def handle_entry_navigation(self):
+        """大世界 --ESC--> 主菜单 --历练--> 委托页 --歧路足音--> 图6 --前往--> 迷津入口。"""
+        if self.find_text(TEXT_MIJIN_NAV) and self.find_text(TEXT_MIJIN_GO):
+            self.log_info("歧路足音页：点「前往」进迷津")
+            self.click_text(COORD.MIJIN_GO, "mijin_go", TEXT_MIJIN_GO)
+            return
+        top = self.find_top_nav_tab(TEXT_MIJIN_NAV)
+        if top is not None:
+            self.log_info("菜单：点最上面的「歧路足音」")
+            self.click_box_random(top, after_sleep=1.0)
+            return
+        is_menu, li_li = self.scan_main_menu()
+        if is_menu and li_li is not None:
+            self.log_info("大世界菜单：点「历练」")
+            self.click_box_random(li_li, after_sleep=1.2)
+            return
+        if self.is_open_world():
+            self.press_esc_to_main_menu()
+            return
+        self.sleep(0.3)
 
     def reset_round_state(self):
         """一轮的状态：开局处理跑过没、技能序列放过没。"""

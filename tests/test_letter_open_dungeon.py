@@ -515,7 +515,7 @@ class TestLetterOpenDungeon(TaskTestCase):
 
         self.task.click_ui_coord = click
         self.assertTrue(self.task.give_up_mission(timeout=1))
-        self.assertEqual(clicks, [COORD.ESC_GIVEUP], '要点一次「放弃挑战」')
+        self.assertEqual(clicks, [COORD.SYR_GIVEUP], '要点一次 1.7 的「放弃挑战」')
 
     def test_result_screen_resets_walk_flag(self):
         """结算界面出现 = 这一局结束：下一局（点「再次进行」）要重新判图 + 走位。"""

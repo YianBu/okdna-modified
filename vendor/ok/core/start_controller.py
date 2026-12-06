@@ -311,41 +311,68 @@ class StartController:
             time.sleep(self.STARTED_WINDOW_POLL_INTERVAL)
         return False
 
+    def _wait_until_browser_ready(self):
+        """Wait for the cloud-game browser started by DeviceManager.do_refresh().
+
+        The browser window opens asynchronously, so the browser device can still
+        report disconnected here. Treating it like a native PC game makes
+        start_device look for an exe path and emit "game path does not exist"
+        even though Edge is already starting.
+        """
+        wait_until = time.time() + self.start_timeout
+        while not self.exit_event.is_set():
+            if self._cancelled():
+                return False
+            capture = getattr(og.device_manager, 'capture_method', None)
+            if capture is not None and capture.connected():
+                return True
+            remaining_time = wait_until - time.time()
+            if remaining_time <= 0:
+                communicate.starting_emulator.emit(True, self.tr('Start game timeout!'), 0)
+                return False
+            communicate.starting_emulator.emit(False, None, int(remaining_time))
+            time.sleep(0.5)
+        return False
+
     def start_device(self, initial_refresh_done=False):
         device = og.device_manager.get_preferred_device()
         logger.info(f'start_device: {device}')
 
         if device and not device['connected']:
-            if device['device'] == "windows" and not is_admin():
-                communicate.starting_emulator.emit(True,
-                                                   self.tr("PC version requires admin privileges, Please restart this app with admin privileges!"),
-                                                   0)
-                communicate.restart_admin.emit()
-                return False
-            path = og.device_manager.get_exe_path(device)
-            if path:
-                logger.info(f"starting game {path}")
-                args = None
-                dx11_config = og.global_config.get_config('Launch with DX11')
-                if dx11_config and dx11_config.get('Launch with DX11'):
-                    args = "-dx11 -d3d11 -force-d3d11"
-                if device['device'] == "windows":
-                    launch_arguments = (self.config.get('windows') or {}).get('launch_arguments')
-                    if callable(launch_arguments):
-                        launch_arguments = launch_arguments()
-                    if launch_arguments:
-                        args = f'{args or ""} {launch_arguments}'.strip()
-                if not execute(path, arguments=args, start_method=self.start_method):
-                    communicate.starting_emulator.emit(True, self.tr("Start game failed, please start game first"), 0)
-                    return False
-                if device['device'] == "windows" and not self._wait_until_started_window_stable():
-                    return False
-                if not self._wait_until_device_ready():
+            if device.get('device') == 'browser':
+                if not self._wait_until_browser_ready():
                     return False
             else:
-                communicate.starting_emulator.emit(True,
-                                                   self.tr('Game path does not exist, Please open game manually!'), 0)
-                return False
+                if device['device'] == "windows" and not is_admin():
+                    communicate.starting_emulator.emit(True,
+                                                       self.tr("PC version requires admin privileges, Please restart this app with admin privileges!"),
+                                                       0)
+                    communicate.restart_admin.emit()
+                    return False
+                path = og.device_manager.get_exe_path(device)
+                if path:
+                    logger.info(f"starting game {path}")
+                    args = None
+                    dx11_config = og.global_config.get_config('Launch with DX11')
+                    if dx11_config and dx11_config.get('Launch with DX11'):
+                        args = "-dx11 -d3d11 -force-d3d11"
+                    if device['device'] == "windows":
+                        launch_arguments = (self.config.get('windows') or {}).get('launch_arguments')
+                        if callable(launch_arguments):
+                            launch_arguments = launch_arguments()
+                        if launch_arguments:
+                            args = f'{args or ""} {launch_arguments}'.strip()
+                    if not execute(path, arguments=args, start_method=self.start_method):
+                        communicate.starting_emulator.emit(True, self.tr("Start game failed, please start game first"), 0)
+                        return False
+                    if device['device'] == "windows" and not self._wait_until_started_window_stable():
+                        return False
+                    if not self._wait_until_device_ready():
+                        return False
+                else:
+                    communicate.starting_emulator.emit(True,
+                                                       self.tr('Game path does not exist, Please open game manually!'), 0)
+                    return False
         elif not self._wait_until_device_ready(refresh_first=not initial_refresh_done):
             return False
         communicate.starting_emulator.emit(True, None, 0)
@@ -454,7 +481,6 @@ class StartController:
             device = og.device_manager.get_preferred_device()
             error_msg = self.tr("{} is not connected, please select the game window.").format(
                 device['nick'])
-            logger.info(f'test check_device_error msg: {error_msg}')
             if not device:
                 return self.tr('No game selected!')
             if og.device_manager.capture_method is None:

@@ -257,6 +257,30 @@ class TestUiLabels(TaskTestCase):
     def test_esc_menu(self):
         self._check('esc_menu.png', self.task.find_esc_menu)
 
+    def test_esc_menu_17_giveup_text(self):
+        """1.7 菜单右下角的「放弃挑战」文字也要能当判据（旧齿轮模板会漏）。"""
+        self._check('esc_menu.png', self.task.find_esc_giveup_17)
+
+    def test_esc_menu_text_fallback(self):
+        """两个图标模板都漏读时，底部按钮条 OCR 也要能认出 ESC 菜单。"""
+        self.set_image(IMAGES + 'esc_menu.png')
+        task = self.task
+        original_find_ui = task.find_ui
+        original_cache = task.__dict__.get('_esc_menu_text_cache')
+        task.find_ui = lambda *a, **k: None
+        task._esc_menu_text_cache = None
+        try:
+            box = task.find_esc_menu()
+            self.assertIsNotNone(box, 'ESC 菜单文字兜底没有命中')
+            self.assertTrue('放弃挑战' in box.name or '继续游戏' in box.name,
+                            '兜底命中的不是 ESC 菜单按钮：%s' % box.name)
+        finally:
+            task.find_ui = original_find_ui
+            if original_cache is None:
+                task.__dict__.pop('_esc_menu_text_cache', None)
+            else:
+                task._esc_menu_text_cache = original_cache
+
     # ---- 重置位置二次确认 ----
 
     def test_reset_confirm(self):
@@ -278,6 +302,25 @@ class TestUiLabels(TaskTestCase):
 
     def test_result_again_letter(self):
         self._check('result_letter.png', self.task.find_result_again_btn)
+
+    def test_result_again_text_fallback(self):
+        """图标模板漏读时，结算界面的「再次进行」文字要能兜底。"""
+        self.set_image(IMAGES + 'result_expel.png')
+        task = self.task
+        original_find_ui = task.find_ui
+        original_cache = task.__dict__.get('_result_again_text_cache')
+        task.find_ui = lambda *a, **k: None
+        task._result_again_text_cache = None
+        try:
+            box = task.find_result_again_btn()
+            self.assertIsNotNone(box, '「再次进行」文字兜底也没有命中')
+            self.assertIn('再次进行', box.name)
+        finally:
+            task.find_ui = original_find_ui
+            if original_cache is None:
+                task.__dict__.pop('_result_again_text_cache', None)
+            else:
+                task._result_again_text_cache = original_cache
 
     # ---- 局内判定 in_team()：lv_text 或 Q 键图标，只有局内为真 ----
 

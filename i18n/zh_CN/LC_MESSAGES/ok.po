@@ -714,7 +714,52 @@ msgstr ""
 msgid "模式"
 msgstr ""
 
+msgid "暗黑"
+msgstr ""
+
+msgid "探险"
+msgstr ""
+
+msgid "扼守"
+msgstr ""
+
 msgid "驱离"
+msgstr ""
+
+msgid "选择要跑的模式：探险 / 扼守 / 驱离"
+msgstr ""
+
+msgid "探险 / 扼守 每局打满多少轮后重新进本（0 = 不限制；驱离不按轮次停）"
+msgstr ""
+
+msgid "一局最多打多少秒，超时后放弃重开（0 = 不限制）"
+msgstr ""
+
+msgid "定期分解"
+msgstr ""
+
+msgid "分解间隔"
+msgstr ""
+
+msgid "每打满设定的轮次/副本次数后，自动回活动页分解背包里的升华装备"
+msgstr ""
+
+msgid "探险 / 扼守每局打满这么多轮就撤离分解；驱离每打这么多次副本分解一次"
+msgstr ""
+
+msgid "分解进度"
+msgstr ""
+
+msgid "自动换更强装备"
+msgstr ""
+
+msgid "分解前逐格查看背包，右侧装备强度更高就点击装备"
+msgstr ""
+
+msgid "平地走位"
+msgstr ""
+
+msgid "探险平地走位方案：新版 Alt+Shift 优化版 / 旧版 W+空格跳序列"
 msgstr ""
 
 msgid "挑哪种任务开密函：驱离 / 探险 / 扼守。选哪个就只打哪种（另外两种不碰）"
@@ -854,4 +899,52 @@ msgid "程序里没启动本任务时，按这个键直接启动并开始录；�
 msgstr ""
 
 msgid "录完一次保存后自动结束任务，再按快捷启动键就能录下一段；想留在任务里连续补录就关掉"
+msgstr ""
+
+msgid "装备筛选器"
+msgstr ""
+
+msgid "小工具"
+msgstr ""
+
+msgid "换更强 · 收藏太古/暗金 · 分解 · 存仓库"
+msgstr ""
+
+msgid "收藏太古与暗金装备"
+msgstr ""
+
+msgid "执行方式"
+msgstr ""
+
+msgid "只筛选"
+msgstr ""
+
+msgid "筛选并分解"
+msgstr ""
+
+msgid "完整流程"
+msgstr ""
+
+msgid "只筛选：换装+收藏；筛选并分解：再加分解；完整流程：再加保留件存仓库"
+msgstr ""
+
+msgid "候选带红色太古星标或「暗金装备」时先按 Space 收藏；身上是这类装备时也不会换成普通装备，避免旧装备掉进分解池"
+msgstr ""
+
+msgid "保留装备存入仓库"
+msgstr ""
+
+msgid "分解完把背包里剩下的收藏/保留装备右键放进仓库"
+msgstr ""
+
+msgid "同时分解未收藏装备"
+msgstr ""
+
+msgid "关闭后只做换装和收藏，不分解也不存仓库"
+msgstr ""
+
+msgid "跳过空格子"
+msgstr ""
+
+msgid "背包没填满时，先看格子图标；明显空的格子不悬停，节省时间"
 msgstr ""

@@ -33,6 +33,10 @@ EXPLORATION_RUN_SETTLE_TIME = 1.0
 # 否则开局第一下 W 可能被吞（表现为人没前进，后面的闪避却正常）。
 EXPLORATION_ALT_SETTLE_TIME = 0.1
 
+# 旧版平地走位（W 4.0s -> W 4.6s -> A 0.5s -> F 0.5s）先保留在代码里，但默认不启用。
+# 当前实际使用下面的 Alt+Shift+2.4s 最新版；要恢复旧版把这里改成 True。
+EXPLORATION_GROUND_OLD_ENABLED = False
+
 # 判地图要重试：进本后 HUD/镜头淡入要一两秒，原来只 sleep 2 秒再单次匹配，实测 19 次
 # 判图只有 5 次命中，没命中就落到「默认平地」——高台就是这么被当成平地的。这里在几秒内
 # 反复取帧，命中就停；真的都没命中才回落到默认，并把分数/候选位置打进日志、存一张截图。
@@ -248,9 +252,24 @@ class DungeonActionMixin(DungeonSignalsMixin):
         原来空格按住的时间改成继续前进，Shift 冲刺和 W 的总时长保持不变。
         起手 Alt/W 和高台一致：Alt 按住，100ms 后按 W，走位中不松开 Alt。
 
-        路线（相对 W 按下）：W 5.122s；0.569s 后 Shift 按住 1.829s；W 松开后
+        路线（相对 W 按下）：W 4.648s；0.569s 后 Shift 按住 1.829s；W 松开后
         1.013s A 0.492；再 0.638s 到机关，直接反复 F 破解。
         """
+        if EXPLORATION_GROUND_OLD_ENABLED:
+            # 废弃旧版：仅保留代码，默认不执行。
+            self.log_info("[探险平地] 旧版走位（保留代码，当前已启用）")
+            try:
+                self.send_key("w", down_time=4.0)
+                self.send_key("w", down_time=4.6)
+                self.send_key("a", down_time=0.5)
+                self.send_key("f", down_time=0.5)     # 交互探险机关
+                self.sleep(1)
+                self.solve_exploration_mechanism()     # 反复按 F 破解，直到开战
+            finally:
+                for key in ("w", "a", "space", "f"):
+                    self.send_key_up(key)
+            return
+
         self.log_info("[探险平地] 开始走位")
         self.sleep(EXPLORATION_RUN_SETTLE_TIME)
         dodge = self.get_dodge_key()
@@ -263,7 +282,7 @@ class DungeonActionMixin(DungeonSignalsMixin):
             self.send_key_down(dodge)
             self.sleep(1.829)          # 原 1.615 + 第一次空格 0.176 + 0.038
             self.send_key_up(dodge)
-            self.sleep(2.724)          # 原 0.330 + 第二次空格 0.129 + 2.265
+            self.sleep(2.25)           # 按实机反馈：最后一跳前进段改为 2.25 秒松 W
             self.send_key_up("w")
             self.sleep(1.013)
             self.send_key_down("a")

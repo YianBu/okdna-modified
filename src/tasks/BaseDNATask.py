@@ -849,7 +849,7 @@ class BaseDNATask(BaseTask):
             except Exception as e:
                 logger.debug(f"exit pointer lock failed: {e}")
 
-    def press_esc_until(self, condition, time_out=10, click_fallback=True):
+    def press_esc_until(self, condition, time_out=10, click_fallback=True, confirm_time=2):
         """按 ESC 直到 condition 成立；第一次没反应就点一下画面取焦点再重试。
 
         所有"按 ESC 开菜单 / 关菜单 / 返回上一页"的地方都走这里：委托退本、
@@ -859,6 +859,10 @@ class BaseDNATask(BaseTask):
 
         click_fallback 只在局内画面用（中心是游戏世界，点一下只是普攻）；
         在开始/结算/列表这类 UI 画面上必须传 False，否则中心点击可能按下界面按钮。
+
+        confirm_time 是每按一次 ESC 后等界面出现的时间。云游戏菜单淡入可能超过 2 秒，
+        2 秒内没认出来就又按一次，会把刚打开的菜单又关掉；开菜单/退本这种关键步骤
+        调用方可以传 3~4 秒，确认没开出来再按下一次。
         """
         start = time.time()
         clicked_to_focus = False
@@ -867,8 +871,9 @@ class BaseDNATask(BaseTask):
                 return False
             self.release_pointer_lock()
             self.release_modifiers()
-            self.send_key("esc")
-            if self.wait_until(condition, time_out=2, raise_if_not_found=False):
+            # 云游戏对 20ms 的短按经常丢；ESC 按久一点（120ms）让远端稳定收到
+            self.send_key("esc", down_time=0.12)
+            if self.wait_until(condition, time_out=confirm_time, raise_if_not_found=False):
                 return True
             if click_fallback and not clicked_to_focus:
                 clicked_to_focus = True

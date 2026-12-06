@@ -37,7 +37,8 @@ class TestLetterOpen(TaskTestCase):
     _PATCHED = ('screen_box', 'draw_boxes', 'ocr', 'in_team', 'move_on_begin',
                 'random_walk_tick', 'skill_tick', 'config', 'wait_until', '_click_detected',
                 'log_info', 'log_info_notify', 'soundBeep', 'frame_missing',
-                'ensure_auto_rounds_off')
+                'ensure_auto_rounds_off', 'is_letter_board', 'find_start_interface',
+                'find_result_again_btn')
 
     def setUp(self):
         # 同一个 task 实例被整个类共用，打了桩要还原，别串到别的用例
@@ -104,6 +105,106 @@ class TestLetterOpen(TaskTestCase):
         self.assertTrue(self.task.scan_letter_board(force=True)['on_board'])
 
     # ---- 空窗期保活 / 只开自己挑的驱离 ----
+
+    # ---- 大世界 -> 委托密函 的导航判据 ----
+
+    def test_scan_main_menu_and_li_li_tile(self):
+        """大世界 ESC 菜单：商店/活动 + 底部瓦片同时在，且能定位「历练」。"""
+        self.stub_board([
+            box(256, 326, '商店', 68, 37), box(502, 326, '活动', 66, 37),
+            box(154, 619, '历练', 50, 28), box(136, 987, '委托密函', 86, 27),
+        ])
+        on_menu, tile = self.task.scan_main_menu()
+        self.assertTrue(on_menu)
+        self.assertEqual(tile.name, '历练', '点的是左栏第三行那个「历练」瓦片')
+
+    def test_scan_main_menu_rejects_commission_page(self):
+        """委托页也有「委托密函」页签，但没有商店/活动瓦片，不能当成主菜单。"""
+        self.stub_board([
+            box(236, 155, '委托', 56, 31), box(804, 153, '委托密函', 100, 28),
+            box(1100, 153, '悬赏委托', 100, 28),
+        ])
+        on_menu, tile = self.task.scan_main_menu()
+        self.assertFalse(on_menu)
+        self.assertIsNone(tile)
+
+    def test_scan_commission_tabs_normal_and_daily(self):
+        """图3 直接有「委托密函」；图5 先认到「备忘手记」，靠顶部「委托」切回去。"""
+        self.stub_board([
+            box(236, 155, '委托', 56, 31), box(804, 153, '委托密函', 100, 28),
+            box(1100, 153, '悬赏委托', 100, 28),
+        ])
+        letter_tab, daily_tab = self.task.scan_commission_tabs()
+        self.assertEqual(letter_tab.name, '委托密函')
+        self.assertIsNone(daily_tab)
+
+        self.stub_board([
+            box(260, 165, '入门指南', 102, 34), box(492, 169, '备忘手记', 98, 28),
+            box(664, 177, 'D', 26, 25),
+        ])
+        letter_tab, daily_tab = self.task.scan_commission_tabs()
+        self.assertIsNone(letter_tab)
+        self.assertIn(daily_tab.name, ('入门指南', '备忘手记'),
+                      '图5 任一个日常页签都要能认出来（两个命中哪个都行）')
+
+    def test_find_top_nav_tab_is_exact(self):
+        """最上面那排页签只按完全相等的名字找，别把「委托」命中成「委托密函」。"""
+        self.stub_board([
+            box(532, 12, '委托', 96, 36), box(804, 153, '委托密函', 100, 28),
+            box(1002, 16, '歧路足音', 106, 28),
+        ])
+        self.assertEqual(self.task.find_top_nav_tab('委托').name, '委托')
+        self.assertIsNone(self.task.find_top_nav_tab('悬赏委托'))
+
+    # ---- 结算界面的轮次补计 ----
+
+    def test_account_result_round_adds_missing_final_round(self):
+        """最后一波直接进结算（没有行动抉择）时，结算界面要补 +1 再计入总数。"""
+        task = self.task
+        task.rounds_this_mission = lambda: 99
+        task.current_round = 98
+        task._entry_rounds_done = 0
+        task._round_counted = False
+        task._leaving_mission = False
+        task._round_result_counted = False
+        task.account_result_round()
+        self.assertEqual(task._entry_rounds_done, 99, '98 波 + 结算补的最后一波 = 99')
+        task.account_result_round()
+        self.assertEqual(task._entry_rounds_done, 99, '同一个结算页不能重复 +1')
+
+    def test_account_result_round_skips_after_action_dialog(self):
+        """行动抉择里刚数过的这一波（_round_counted=True）不要在结算界面再加。"""
+        task = self.task
+        task.rounds_this_mission = lambda: 99
+        task.current_round = 50
+        task._entry_rounds_done = 0
+        task._round_counted = True
+        task._leaving_mission = False
+        task._round_result_counted = False
+        task.account_result_round()
+        self.assertEqual(task._entry_rounds_done, 50)
+
+    def test_account_result_round_skips_task_initiated_leave(self):
+        """本任务主动撤离的那一局，结算界面不补最后一轮。"""
+        task = self.task
+        task.rounds_this_mission = lambda: 99
+        task.current_round = 50
+        task._entry_rounds_done = 0
+        task._round_counted = False
+        task._leaving_mission = True
+        task._round_result_counted = False
+        task.account_result_round()
+        self.assertEqual(task._entry_rounds_done, 50)
+
+    def test_wait_for_start_state_goes_lost_instead_of_blocking(self):
+        """开局认不出图4/图2/结算时，不再等用户手动开列表，直接交给菜单导航。"""
+        task = self.task
+        task.is_letter_board = lambda force=False: False
+        task.find_start_interface = lambda: False
+        task.find_result_again_btn = lambda: False
+        task._lost_flow = False
+        self.assertTrue(task.wait_for_start_state())
+        self.assertTrue(task._lost_flow, '认不出界面要进菜单导航，而不是空等/抛异常')
 
     def test_find_any_board_task(self):
         """保活要点得进一个任务，所以得能拿到列表上任意一个任务的文字框。"""

@@ -2,7 +2,7 @@ from ok.ui.qt.tasks.tasks_page import TasksPage, KIND_ALL, KIND_ONETIME, task_ca
 
 
 class MainTasksPage(TasksPage):
-    """主打任务页：只放日常/活动/休闲，测试和任务设定拆到侧栏页面。"""
+    """主打任务页：放日常/活动/休闲/小工具，测试和任务设定拆到侧栏页面。"""
 
     state_name = "main_tasks_page"
     excluded_groups = {"测试", "任务设定"}

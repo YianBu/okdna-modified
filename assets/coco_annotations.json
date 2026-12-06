@@ -317,6 +317,33 @@
             "width": 1600,
             "date_captured": null,
             "id": 53
+        },
+        {
+            "license": 0,
+            "url": null,
+            "file_name": "images/19_open_world_ui.png",
+            "height": 900,
+            "width": 1600,
+            "date_captured": null,
+            "id": 54
+        },
+        {
+            "license": 0,
+            "url": null,
+            "file_name": "images/20_activity_dream_entry.png",
+            "height": 900,
+            "width": 1600,
+            "date_captured": null,
+            "id": 55
+        },
+        {
+            "license": 0,
+            "url": null,
+            "file_name": "images/20_activity_dream_entry.png",
+            "height": 900,
+            "width": 1600,
+            "date_captured": null,
+            "id": 56
         }
     ],
     "annotations": [
@@ -1291,6 +1318,51 @@
             "iscrowd": 0,
             "ignore": 0,
             "segmentation": []
+        },
+        {
+            "id": 72,
+            "image_id": 54,
+            "category_id": 72,
+            "bbox": [
+                1367,
+                15,
+                60,
+                64
+            ],
+            "area": 3840,
+            "iscrowd": 0,
+            "ignore": 0,
+            "segmentation": []
+        },
+        {
+            "id": 73,
+            "image_id": 55,
+            "category_id": 73,
+            "bbox": [
+                50,
+                105,
+                235,
+                65
+            ],
+            "area": 15275,
+            "iscrowd": 0,
+            "ignore": 0,
+            "segmentation": []
+        },
+        {
+            "id": 74,
+            "image_id": 56,
+            "category_id": 74,
+            "bbox": [
+                300,
+                420,
+                90,
+                85
+            ],
+            "area": 7650,
+            "iscrowd": 0,
+            "ignore": 0,
+            "segmentation": []
         }
     ],
     "categories": [
@@ -1632,6 +1704,21 @@
         {
             "id": 71,
             "name": "syr_esc_giveup_17",
+            "supercategory": ""
+        },
+        {
+            "id": 72,
+            "name": "open_world_top_ui",
+            "supercategory": ""
+        },
+        {
+            "id": 73,
+            "name": "activity_dream_entry",
+            "supercategory": ""
+        },
+        {
+            "id": 74,
+            "name": "activity_commission_entry",
             "supercategory": ""
         }
     ]
