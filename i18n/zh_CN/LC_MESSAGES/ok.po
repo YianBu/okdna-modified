@@ -948,3 +948,87 @@ msgstr ""
 
 msgid "背包没填满时，先看格子图标；明显空的格子不悬停，节省时间"
 msgstr ""
+
+msgid "暂停"
+msgstr ""
+
+msgid "继续"
+msgstr ""
+
+msgid "停止"
+msgstr ""
+
+msgid "详情"
+msgstr ""
+
+msgid "收起"
+msgstr ""
+
+msgid "主界面"
+msgstr ""
+
+msgid "暂停任务"
+msgstr ""
+
+msgid "继续任务"
+msgstr ""
+
+msgid "停止任务"
+msgstr ""
+
+msgid "展开/收起任务信息"
+msgstr ""
+
+msgid "收起悬浮窗，显示主窗口"
+msgstr ""
+
+msgid "等待启动…"
+msgstr ""
+
+msgid "… 另有 {count} 项"
+msgstr ""
+
+msgid "悬浮窗 开"
+msgstr ""
+
+msgid "悬浮窗 关"
+msgstr ""
+
+msgid "任务运行时把主窗口收进托盘，只留一个小悬浮窗显示任务状态和暂停/停止按钮"
+msgstr ""
+
+msgid "幽灵 开"
+msgstr ""
+
+msgid "幽灵 关"
+msgstr ""
+
+msgid "幽灵模式：把云游戏窗口移到屏幕外，桌面看不到但抓帧和点击继续（约 2 秒内生效）"
+msgstr ""
+
+msgid "权重模式"
+msgstr ""
+
+msgid "「动态权重」每次按三栏持有数从多到少排、优先打多的；「自定义权重」按「栏目权重」里的顺序打"
+msgstr ""
+
+msgid "栏目权重"
+msgstr ""
+
+msgid "「自定义权重」模式下三栏的优先级顺序，默认 角色>武器>魔之楔（越靠前越先打，用 > 分隔；没写的栏按默认顺序补在后面）"
+msgstr ""
+
+msgid "使用密函轮换数据"
+msgstr ""
+
+msgid "每小时从 dna-builder 公开接口读取当前开放的密函副本（角色/武器/魔之楔），辅助识别列表上 OCR 认糊的任务名；取不到或过期时照常只用列表 OCR"
+msgstr ""
+
+msgid "外部密函"
+msgstr ""
+
+msgid "探险模式下，进一次本打多少轮（默认 20，上限 98）"
+msgstr ""
+
+msgid "扼守模式下，进一次本打多少轮（默认 20，上限 98）"
+msgstr ""

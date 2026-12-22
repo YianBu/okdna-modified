@@ -22,7 +22,7 @@
   排查过程、踩过的坑、设计取舍写进提交信息；那些留在与用户的对话里，需要留档就写进代码注释
   或本文件。
 - 本仓库的版本号（`v1.x`）与上游完全独立，不要拿上游的 tag 做比较或参考。本仓库自己的发布
-  序列到目前是 `v1.0.1`…`v1.3.5`（另有 CI 用的 `launcher-base-v1.0.1`，在远端，不是版本号）。
+  序列到目前是 `v1.0.1`…`v1.3.6`（另有 CI 用的 `launcher-base-v1.0.1`，在远端，不是版本号）。
   本地 tag 已清理过，只剩本仓库自己的 `v1.x`；万一又看到上游 tag（换了机器、重新克隆等），
   别照它们编号，本地删掉即可。
 - 版本号**逢 10 进 1**：`v1.0.9` 之后是 `v1.1.0`（不是 `v1.0.10`），`v1.1.9` 之后是 `v1.2.0`，
@@ -30,7 +30,7 @@
   步骤，Release 被跳过），后来作为新版本正式发出，现在已经在用。
 - **「传云」的含义**：用户说「传云」（或「传云 git」「推送更新」）时，默认理解为「提交改动 ->
   本仓库版本号 +1 打 annotated tag -> 推送」：即 `git push mine master` 加
-  `git push mine <下一个版本号>`（当前下一个是 `v1.3.6`），让 CI 出 release 给 Launcher 用户。
+  `git push mine <下一个版本号>`（当前下一个是 `v1.3.7`），让 CI 出 release 给 Launcher 用户。
   推完把下一个版本号记住（再次「传云」时就再 +1）。**只推这一个 tag，绝不 `--tags`。**
 - **说「传云」时这一版已经实测过、是稳定版**：用户说「传云」时，不要再去跑测试、也不要回头质疑改动，直接提交 + 打 annotated tag + 推送就行。
 - 发布 = 打 `v*` tag 推到 `mine`：CI 按 tag 改写 `src/config.py` 的 version 并发布 release，
@@ -299,8 +299,8 @@
 ### 自动开密函任务（AutoLetterOpenTask：驱离/探险/扼守三合一）
 
 - **结构**：`AutoLetterOpenTask(DungeonActionMixin, AutoExpulsion)`。原来独立的「扼守探险
-  开密函」已并入，**没有「模式」配置**：到密函任务列表界面（三栏：驱离/探险/扼守）按
-  **优先级 驱离>探险>扼守** 自动挑还剩下的类型。地图登记表在
+  开密函」已并入，**没有「模式」配置**：到密函任务列表界面（三栏：角色/武器/魔之楔）先按
+  **栏目权重**挑栏，栏内再按**当前时段优先级**（见下）自动挑还剩下的类型。地图登记表在
   `DungeonActionLogic.DUNGEON_MAPS`（地图名 -> mode / track_point 检测框 / 行动函数），
   行动序列的执行器在 `DungeonActionMixin`（`execute_exploration_ground`/
   `execute_exploration_high`/`execute_defence_diagonal`/`execute_defence_straight`）。
@@ -325,7 +325,8 @@
   宽度抖几十像素就会把点击算到面板外，2026-12-02 的日志里连续 6 次没关掉就是这个原因。
   每次点完先 `next_frame()` 取新帧再判，别拿旧帧当结果（否则会再点一下又把开关打开）；
   没关掉才换左右/上下候选位置重试，失败后隔 15 秒再试，别每 2 秒 toggle 一次。
-- **轮次体系是两层**：配置轮次（探险轮次/扼守轮次，默认 20）= 每局打几轮；任务列表各栏
+- **轮次体系是两层**：配置轮次（探险轮次/扼守轮次，默认 20，**上限 98**，`MAX_ROUNDS`
+  在配置界面限制并在 `rounds_for_mode` 截断）= 每局打几轮；任务列表各栏
   的「持有数」= 总上限，进列表挑任务时读最新的。每局打完在结算界面累加
   （`account_mission_rounds`）；**驱离单独按「进一次结算界面 = 一轮」计**
   （`account_drive_away_round`），它没有波次概念。信息栏「轮次计算」显示 已打/上限，
@@ -333,8 +334,10 @@
 - **密函开完判据（`letter_exhausted`）要防抖**：读密函卡行的持有数角标
   （`LETTER_CARD_ROW`，已放宽到 y370-470），角色密函的立绘格角标单帧可能读不到 ——
   连续 `LETTER_EXHAUSTED_CONFIRM_SECONDS`（2 秒）读不到才算开完，防止单帧误判提前撤离。
-- **刷新时间到点**：探险/扼守要把**当前局**打完再回列表（`_leave_after_rounds` 标志，
-  半路丢下副本会丢奖励）；驱离照旧直接回。
+- **已去掉「按刷新倒计时到点撤离」**：以前读图1/图2 的刷新倒计时、到点就回列表
+  （`refresh_deadline`/`usable_deadline`/`_leave_after_rounds` 那套已删）。现在一个时段内
+  一直打当前这一栏，直到打满持有数 / 密函开完 / 时段切换（`_leave_on_slot_switch`）/
+  卡住 / 被踢回列表。刷新倒计时只还用在「列表没得打时等待刷新」（`handle_no_drive_away`）。
 - **撤离走统一状态机 `CommissionsTask.leave_mission_once()`**（`quit_mission`/
   `give_up_mission` 共用，都不抛异常；`give_up_mission` 的 ESC 菜单坑见「委托/防御任务的
   状态机」）：按顺序判 行动抉择弹窗 -> 点「撤离」（`COORD.ACTION_RETREAT`）；二次确认
@@ -356,10 +359,6 @@
 - **挂机模式在自动开密函里是死配置**：`move_on_begin` 被注入 external_movement
   （`walk_to_aim`）时整段跳过挂机模式。自动扼守/无尽（`Auto65ArtifactTask_Fast`）的
   「挂机模式」同理失效，但自动扼守直接跑时仍生效，所以共享定义没删。
-- **刷新到点仍把手里这一局打完**：`_leave_after_rounds` 只在整局「配置轮次」打完/结算时
-  才回列表，不要在下一个行动抉择提前撤 —— 刷新后列表不一定还有能打的委托，早撤会少打。
-  代价是可能在刷新后拖很久，委托过期时点「退出委托」会落在大世界，交给下面的
-  `_lost_flow` 兜底（按菜单导航自己走回列表）。
 - **结算界面要补最后一轮**（`account_result_round`）：最后一波打完有时不再出行动抉择、
   直接进结算，`current_round` 会少 1。判定条件：不是本任务主动撤离、且
   `_round_counted=False`（刚在行动抉择数过就不加），才 `current_round += 1` 再累加；
@@ -387,6 +386,48 @@
 - **点委托密函前先点最上面的「委托」当保险**：两层页签容易串（图5 的子页签停在
   「入门指南/备忘手记」），所以每回到委托页先用 `TOP_NAV_TABS` 的 `find_top_nav_tab('委托')`
   点一次最上层页签，再找/点「委托密函」；每个委托页只点一次（`_top_commission_clicked`）。
+- **时段优先级（整点刷新，每小时循环，不做成界面配置）**：写死在任务类的
+  `priority_schedule`（默认 `0-40 驱离>扼守>探险`、`40-60 扼守>探险>驱离`；每行
+  「起始分钟-结束分钟 模式>模式>模式」，分钟按小时内的分钟数，整点循环；没命中/解析失败
+  回落 驱离>探险>扼守）。调试时给任务类的 `simulated_time` 填 HH:MM 可把判断时钟锚到那个
+  时刻并继续走（留空 = 系统实时时间）。同一栏里同时有可打模式时按它挑；
+  `run_letter_missions` 每圈 `check_slot_change()`，运行中跨过时段边界就置
+  `_leave_on_slot_switch`：探险/扼守打完当前这一波在行动抉择收工回列表，驱离打完当前
+  这一局到结算界面回列表，然后按新优先级重挑。
+- **栏目权重（角色/武器/魔之楔 三栏之间先打哪栏，优先于模式优先级）**：配置
+  「权重模式」两种：`动态权重`（默认，`column_order_for_pick` 每次按列表读到的
+  「持有数」从多到少排，同数量按 角色>武器>魔之楔）；`自定义权重`（按配置「栏目权重」
+  的 `>` 顺序，默认 `角色>武器>魔之楔`，没写的栏按默认顺序补后）。`pick_drive_away`
+  先按权重遍历栏，同一栏里再按上面的模式优先级挑；信息栏「栏目权重」显示当前排序。
+  **前 40 分钟按权重栏序挑；后 20 分钟（40-60 分，`in_late_hour_window`）改走
+  「扼守 > 探险 > 其他一切」**：第一轮只在有扼守/探险的栏里按权重挑（同栏时按 40-60
+  时段优先级 扼守>探险；**两栏密函数一致时也优先打扼守**，代码里
+  `column_weight_value` + `late_candidates` 排序），这些栏都没有才第二轮放开到全模式
+  （驱离等）。例：后 20 分钟角色 40 片只有扼守、武器 60 片只有探险、魔之楔 100 片只有
+  驱离 → 挑武器探险；角色/武器都是 60 片时挑扼守那栏。
+  **进了探险/扼守就尽可能打完当前这一栏，不实时算数量、不中途撤离换栏**：
+  `check_slot_change` 对探险/扼守只记新时段不置 `_leave_on_slot_switch`，
+  `check_mihan_rotation_switch` 对探险/扼守也不触发；等退本回列表后 `pick_drive_away`
+  再按最新持有数/时段重新选（`estimated_column_counts` 已删）。驱离仍按旧逻辑在
+  时段/整点切换时结算后回列表。
+- **外部密函轮换数据（`MihanRotation.py`）**：dna-builder（pa001024/dna-builder）的公开
+  GraphQL `https://api.dna-builder.cn/graphql`，`missionsIngame(server:"cn")` 免登录，
+  返回当前小时 角色/武器/魔之楔 三栏开放的副本名（游戏整点刷新，社区约整点后 1~2 分钟
+  上报，`createdAt` 整点后落到对应小时，过了整点旧数据立即失效）。`MihanRotationSource`
+  后台线程拉取、`poll()` 只读缓存；配置「使用密函轮换数据」（默认开）关掉就不拉。
+  只做辅助：OCR 认糊/认错字时按该栏当前候选纠偏（`match_ocr_mission`），但「驱逐」等
+  另一个已知任务名绝不被改认成「驱离」；列表倒计时读不到时用小时边界兜底等待。
+  每份小时数据到达后 `check_mihan_rotation_switch()`：若**最高权重栏**本小时有
+  驱离/探险/扼守且正在打别的栏，置 `_leave_on_slot_switch` 整点撤离换栏（每份数据
+  只判一次）；最高权重栏没有可打模式就继续当前栏。`run_letter_missions` 每圈会调它。
+- **每轮平均耗时**：`record_round_time(rounds)` 在行动抉择数出轮次（`letter_stop_func`）、
+  结算补计最后一轮（`account_result_round`）、驱离结算（`account_drive_away_round`）时调用，
+  日志打「本轮耗时（模式，轮数）；平均每轮耗时：驱离 … | 扼守 … | 探险 …」，信息栏「平均每轮
+  耗时」同步显示三列（`_mode_round_stats` 按模式分开累计）；`_round_clock`
+  在进本第一帧（`handle_in_mission`）或 `handle_mission_start` 起算，回列表/重新挑栏时清零，
+  累计统计在 `do_run` 开头重置。**驱离按「上一次结算 -> 下一次结算」算一把耗时（含加载/
+  选密函）**：`pick_drive_away` 给驱离起算第一把，`handle_mission_start`/`handle_in_mission`
+  不会重置驱离的时钟，`account_drive_away_round` 记完后把时钟拨到本次结算时刻当下一次起点。
 
 ### 暗黑任务（AutoDarkTask：活动组，模式下拉 探险/扼守/驱离）
 

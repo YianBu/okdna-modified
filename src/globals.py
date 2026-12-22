@@ -62,6 +62,15 @@ except Exception as e:
     logger.warning(f"无法安装幽灵模式开关: {e}")
 
 
+# --- 运行时悬浮窗 ---
+try:
+    from src.gui.floating_hud import install_floating_hud
+
+    install_floating_hud()
+except Exception as e:
+    logger.warning(f"无法安装运行时悬浮窗: {e}")
+
+
 class BrowserResolutionLock:
     """持续把云游戏浏览器窗口锁在 config["browser"]["resolution"]。
 

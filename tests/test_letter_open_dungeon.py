@@ -61,7 +61,7 @@ class TestLetterOpenDungeon(TaskTestCase):
                 'find_start_interface', 'find_action_dialog_continue', 'start_mission',
                 'find_action_dialog_retreat', 'find_esc_menu',
                 'solve_exploration_mechanism', 'get_interact_key', 'find_one', '_dungeon_mode')
-    _PATCHED = _PATCHED + ('leave_letter_start', 'quit_mission', '_leave_after_rounds')
+    _PATCHED = _PATCHED + ('leave_letter_start', 'quit_mission')
     _PATCHED = _PATCHED + ('leave_to_board',)
     _PATCHED = _PATCHED + ('find_auto_rounds', 'click_box_random',
                            '_auto_rounds_off_confirmed', '_next_auto_rounds_check',
@@ -69,9 +69,15 @@ class TestLetterOpenDungeon(TaskTestCase):
     _PATCHED = _PATCHED + ('update_rounds_info', 'info_set')
     _PATCHED = _PATCHED + ('account_drive_away_round', 'ensure_auto_rounds_off')
     _PATCHED = _PATCHED + ('click_ui_coord',)
+    _PATCHED = _PATCHED + ('_last_slot_logged', '_sim_clock_cache', '_schedule_cache',
+                           '_picked_slot_key', '_leave_on_slot_switch', '_round_clock',
+                           '_mode_round_stats', '_last_round_seconds',
+                           'simulated_time', 'priority_schedule', 'get_mihan_rotation')
 
     def setUp(self):
         self._saved = {name: getattr(self.task, name) for name in self._PATCHED}
+        # 单测不联网：外部密函轮换数据默认没有
+        self.task.get_mihan_rotation = lambda *args, **kwargs: None
         # 判图重试会取新帧（detect_current_map_stable）；单测没有真实画面，别让它等抓帧超时
         self.task.next_frame = lambda *args, **kwargs: None
 
@@ -106,24 +112,31 @@ class TestLetterOpenDungeon(TaskTestCase):
         self.task.ensure_auto_rounds_off = lambda *a, **k: False
         self.task._picked_drive_away = False
         self.task._dungeon_mode = None
+        # 时段优先级按时间算，单测里没指定模拟时钟就固定到 13:10（0-40 时段：
+        # 驱离>扼守>探险）；测试自己设的模拟时间/时段表保留。
+        if not self.task.simulated_time:
+            self.task.simulated_time = '13:10'
+        self.task._last_slot_logged = None
+        self.task._sim_clock_cache = None
         ok = self.task.pick_drive_away()
         return ok, clicked
 
     def test_pick_prefers_drive_away(self):
-        """三种都有时挑「驱离」（优先级最高）。"""
+        """三种都有时挑「驱离」（0-40 时段优先级最高，动态权重下 魔之楔 权重也最高）。"""
         ok, clicked = self.pick(BOARD_OCR)
         self.assertTrue(ok)
         self.assertEqual(self.task._dungeon_mode, MODE_DRIVE)
         self.assertEqual(clicked[0].name, '驱离')
 
-    def test_pick_exploration_when_no_drive_away(self):
-        """没有驱离时挑「探险/无尽」（探险 优先于 扼守）。"""
+    def test_pick_follows_schedule_priority(self):
+        """同一栏里同时开放多种可打委托时，按时段表里的模式优先级挑（探险 优先于 扼守）。"""
+        self.task.priority_schedule = '0-60 驱离>探险>扼守'
+        self.task._schedule_cache = None
         ok, clicked = self.pick([
             box(216, 340, '角色'), box(560, 340, '武器'), box(891, 339, '魔之楔'),
-            box(201, 374, '持有数35'), box(545, 375, '持有数50'), box(887, 375, '持有数815'),
+            box(201, 374, '持有数50'), box(545, 375, '持有数50'), box(887, 375, '持有数50'),
             box(204, 439, '当前开放'), box(550, 442, '当前开放'), box(892, 442, '当前开放'),
-            box(110, 496, '探险/无尽'),
-            box(430, 559, '扼守'),
+            box(110, 496, '探险/无尽'), box(110, 559, '扼守'),
         ])
         self.assertTrue(ok)
         self.assertEqual(self.task._dungeon_mode, MODE_EXPLORATION)
@@ -155,12 +168,15 @@ class TestLetterOpenDungeon(TaskTestCase):
         self.assertEqual(clicked[0].y, 559, '第 1 栏持有数 0，应跳到第 2 栏')
 
     def test_unselected_column_is_skipped(self):
-        """「栏目选择」没勾「魔之楔」：就算它有驱离也不挑，改挑「角色」栏的探险。"""
+        """「栏目选择」没勾「魔之楔」：就算它有驱离也不挑，按权重改挑勾上的栏。"""
         self.task.config = {'栏目选择': ['角色', '武器']}
+        self.task.priority_schedule = '0-60 驱离>探险>扼守'
+        self.task._schedule_cache = None
         ok, clicked = self.pick(BOARD_OCR)
         self.assertTrue(ok)
-        self.assertEqual(self.task._dungeon_mode, MODE_EXPLORATION, '驱离那栏没勾，跳到探险')
-        self.assertEqual(clicked[0].name, '探险/无尽')
+        self.assertEqual(self.task._dungeon_mode, MODE_DEFENCE,
+                         '没勾魔之楔；动态权重下勾上的栏里 武器(50) > 角色(35)，挑扼守')
+        self.assertEqual(clicked[0].name, '扼守')
 
     def test_no_column_selected_picks_nothing(self):
         """「栏目选择」一个都没勾：什么都不挑（交给「等待刷新」那套）。"""
@@ -331,7 +347,7 @@ class TestLetterOpenDungeon(TaskTestCase):
         self.assertEqual(events[1:], [
             ('sleep', 1.0), ('down', 'lalt'), ('sleep', 0.1), ('down', 'w'),
             ('sleep', 0.569), ('down', 'lshift'),
-            ('sleep', 1.829), ('up', 'lshift'), ('sleep', 2.724), ('up', 'w'),
+            ('sleep', 1.829), ('up', 'lshift'), ('sleep', 2.25), ('up', 'w'),
             ('sleep', 1.013), ('down', 'a'), ('sleep', 0.492), ('up', 'a'),
             ('sleep', 0.638), ('solve',),
             ('up', 'w'), ('up', 'a'), ('up', 'lshift'), ('up', 'lalt'),
@@ -688,31 +704,179 @@ class TestLetterOpenDungeon(TaskTestCase):
         self.task.account_drive_away_round()
         self.assertTrue(self.task.entry_rounds_full(), '到 5 就满上限了')
 
-    def test_finish_round_returns_to_board_when_deadline_hit(self):
-        """到刷新时间了：把这一轮次打完（STOP）就回列表，不再点「再次进行」重开。"""
+    def test_finish_round_returns_to_board_on_slot_switch(self):
+        """时段优先级切换了：把这一轮次打完（STOP）就回列表，不再点「再次进行」重开。"""
         events = []
         self.task._dungeon_mode = MODE_EXPLORATION
-        self.task._leave_after_rounds = True
+        self.task._leave_on_slot_switch = True
         self.task.in_team = lambda *a, **k: False
         self.task.find_action_dialog_retreat = lambda **kw: None
         self.task.leave_to_board = lambda *a, **k: events.append('leave')
-        self.assertTrue(self.task.finish_letter_round(), '到点后打完轮次应该回列表')
+        self.assertTrue(self.task.finish_letter_round(), '时段切换后打完轮次应该回列表')
         self.assertEqual(events, ['leave'])
-        self.assertFalse(self.task._leave_after_rounds)
+        self.assertFalse(self.task._leave_on_slot_switch)
 
-    def test_finish_round_restarts_when_not_deadline(self):
-        """没到刷新时间：撤离到结算界面重开一局（current_round 归零）。"""
+    def test_finish_round_restarts_without_slot_switch(self):
+        """时段没切换：撤离到结算界面重开一局（current_round 归零）。"""
         events = []
         self.task._dungeon_mode = MODE_EXPLORATION
-        self.task._leave_after_rounds = False
+        self.task._leave_on_slot_switch = False
         self.task.current_round = 20
         self.task.in_team = lambda *a, **k: True
         self.task.quit_mission = lambda *a, **k: events.append('quit')
         self.task.leave_letter_start = lambda *a, **k: events.append('leave')
         self.task.leave_to_board = lambda *a, **k: events.append('leave')
-        self.assertFalse(self.task.finish_letter_round(), '没到点不该回列表')
+        self.assertFalse(self.task.finish_letter_round(), '时段没切不该回列表')
         self.assertEqual(events, ['quit'])
         self.assertEqual(self.task.current_round, 0, '新的一"大轮"从头数起')
+
+    # ---- 时段优先级（整点循环，动态切换）----
+
+    def test_default_priority_schedule_switches_by_minute(self):
+        """默认时段表：0-40 分 驱离>扼守>探险；40-60 分 扼守>探险>驱离（内置、不做界面配置）。"""
+        from src.tasks.fullauto.AutoLetterOpenTask import DEFAULT_PRIORITY_SCHEDULE
+        self.assertEqual(DEFAULT_PRIORITY_SCHEDULE, '0-40 驱离>扼守>探险\n40-60 扼守>探险>驱离')
+        self.assertEqual(AutoLetterOpenTask.priority_schedule, DEFAULT_PRIORITY_SCHEDULE)
+        self.assertEqual(AutoLetterOpenTask.simulated_time, '')
+        self.assertNotIn('时段优先级', self.task.default_config, '时段优先级不做成界面配置')
+        self.assertNotIn('模拟时间', self.task.default_config, '模拟时间不做成界面配置')
+        self.task.simulated_time = '13:10'
+        self.task._sim_clock_cache = None
+        self.task._schedule_cache = None
+        self.assertEqual(self.task.current_priority(), ('驱离', '扼守', '探险'))
+        self.task.simulated_time = '13:45'
+        self.task._sim_clock_cache = None
+        self.assertEqual(self.task.current_priority(), ('扼守', '探险', '驱离'))
+
+    def test_priority_schedule_parses_custom_and_ignores_bad_lines(self):
+        self.task.simulated_time = '13:55'
+        self.task.priority_schedule = '0-30 探险>驱离\n坏行\n30-60 扼守\n'
+        self.task._schedule_cache = None
+        self.task._sim_clock_cache = None
+        # 只写了「扼守」：另外两种按兜底顺序补在后面
+        self.assertEqual(self.task.current_priority(), ('扼守', '驱离', '探险'))
+        self.task.priority_schedule = ''
+        self.task._schedule_cache = None
+        self.assertEqual(self.task.current_priority(), ('驱离', '探险', '扼守'),
+                         '时段表为空/全坏时用兜底顺序')
+
+    def test_pick_uses_late_hour_priority(self):
+        """13:45 时段（40-60 分）优先级是 扼守>探险>驱离：同一栏里都有时挑扼守。"""
+        self.task.simulated_time = '13:45'
+        ok, clicked = self.pick([
+            box(216, 340, '角色'), box(560, 340, '武器'), box(891, 339, '魔之楔'),
+            box(201, 374, '持有数50'), box(545, 375, '持有数0'), box(887, 375, '持有数0'),
+            box(204, 439, '当前开放'), box(550, 442, '当前开放'), box(892, 442, '当前开放'),
+            box(110, 496, '探险/无尽'), box(110, 559, '扼守'), box(110, 631, '驱离'),
+        ])
+        self.assertTrue(ok)
+        self.assertEqual(self.task._dungeon_mode, MODE_DEFENCE)
+        self.assertEqual(clicked[0].name, '扼守')
+
+    def test_slot_switch_requests_leave_to_board(self):
+        """从列表挑中时记下时段；运行中时段切了要标记收尾回列表，且只触发一次。"""
+        self.task._leave_on_slot_switch = False
+        ok, _ = self.pick(BOARD_OCR)  # pick() 默认模拟 13:10
+        self.assertTrue(ok)
+        self.assertFalse(self.task.check_slot_change(), '同一时段内不该触发切换')
+        self.task.simulated_time = '13:45'
+        self.task._sim_clock_cache = None
+        self.assertTrue(self.task.check_slot_change(), '跨过 40 分边界要触发切换')
+        self.assertTrue(self.task._leave_on_slot_switch)
+        self.assertFalse(self.task.check_slot_change(), '同一新时段只触发一次')
+
+    def test_slot_switch_stops_walk_mission_at_next_dialog(self):
+        """时段切换后，探险/扼守的 letter_stop_func 在当前这一波结束时收工。"""
+        self.task.get_round_info = lambda: None
+        self.task.config = {'探险轮次': 20}
+        self.task._dungeon_mode = MODE_EXPLORATION
+        self.task.current_round = 1
+        self.task._leave_on_slot_switch = True
+        self.assertTrue(self.task.letter_stop_func(), '时段切换后打完当前波就该收工')
+        self.task._leave_on_slot_switch = False
+        self.assertFalse(self.task.letter_stop_func())
+
+    # ---- 每轮耗时统计 ----
+
+    def test_record_round_time_logs_average(self):
+        """每记一轮都算本轮耗时与平均每轮耗时，按 驱离/扼守/探险 三列显示。"""
+        logs, shown = [], {}
+        self.task.log_info = lambda msg, **kw: logs.append(msg)
+        self.task.info_set = lambda key, value: shown.__setitem__(key, value)
+        self.task._dungeon_mode = MODE_DRIVE
+        self.task._mode_round_stats = self.task.new_mode_round_stats()
+        self.task._round_clock = time.time() - 30
+        self.task.record_round_time(1)
+        self.task._round_clock = time.time() - 60
+        self.task.record_round_time(1)
+        stats = self.task._mode_round_stats[MODE_DRIVE]
+        self.assertEqual(stats['rounds'], 2)
+        self.assertAlmostEqual(stats['seconds'], 90, delta=1.0)
+        self.assertAlmostEqual(stats['seconds'] / 2, 45, delta=0.5)
+        self.assertIn('本轮耗时', logs[0])
+        self.assertIn('驱离', logs[0])
+        self.assertIn('平均每轮', logs[1])
+        self.assertEqual(shown.get('平均每轮耗时'), '驱离 45.0秒（2轮） | 扼守 - | 探险 -')
+
+    def test_mode_stats_are_separate_columns(self):
+        """三种副本的耗时分开累计：驱离 | 扼守 | 探险 互不影响。"""
+        self.task.log_info = lambda msg, **kw: None
+        self.task.info_set = lambda key, value: None
+        self.task._mode_round_stats = self.task.new_mode_round_stats()
+        for mode, elapsed in ((MODE_DRIVE, 30), (MODE_DEFENCE, 60), (MODE_EXPLORATION, 90)):
+            self.task._dungeon_mode = mode
+            self.task._round_clock = time.time() - elapsed
+            self.task.record_round_time(1)
+        for mode, elapsed in ((MODE_DRIVE, 30), (MODE_DEFENCE, 60), (MODE_EXPLORATION, 90)):
+            stats = self.task._mode_round_stats[mode]
+            self.assertEqual(stats['rounds'], 1)
+            self.assertAlmostEqual(stats['seconds'], elapsed, delta=1.0)
+        self.assertEqual(self.task.format_mode_averages(),
+                         '驱离 30.0秒（1轮） | 扼守 1分0.0秒（1轮） | 探险 1分30.0秒（1轮）')
+
+    def test_drive_round_time_counts_settlement_to_settlement(self):
+        """驱离一把的耗时 = 上一次结算到下一次结算（含加载），中途进本不能重置时钟。"""
+        self.task.info_set = lambda key, value: None
+        self.task.log_info = lambda msg, **kw: None
+        self.task._dungeon_mode = None  # 驱离
+        self.task._mode_round_stats = self.task.new_mode_round_stats()
+        self.task._round_clock = time.time() - 100  # 上一次结算（或第一次挑中）在 100 秒前
+        # 进本阶段：handle_mission_start / handle_in_mission 都不该重置驱离的时钟
+        self.task.sleep = lambda seconds: None
+        self.task.skill_tick = lambda: None
+        self.task.random_walk_tick = lambda: None
+        self.task.runtime_state = {"start_time": 0}
+        self.task.config = {"超时时间": 999}
+        self.task.count = 0
+        self.task.handle_mission_start()
+        self.task.handle_in_mission()
+        self.assertAlmostEqual(self.task._round_clock, time.time() - 100, delta=1.5,
+                               msg='驱离的计时起点不能被进本/加载重置')
+        self.task.account_drive_away_round()
+        stats = self.task._mode_round_stats[MODE_DRIVE]
+        self.assertEqual(stats['rounds'], 1)
+        self.assertAlmostEqual(stats['seconds'], 100, delta=2.0,
+                               msg='结算时应把上次结算至今（含加载）整段算进去')
+        self.assertAlmostEqual(self.task._round_clock, time.time(), delta=1.0,
+                               msg='本次结算时刻成为下一把的计时起点')
+
+    def test_letter_stop_func_records_round_time(self):
+        """行动抉择里 get_round_info 数出新的一轮时，同步记一次耗时（算在对应模式下）。"""
+        logs = []
+        self.task.log_info = lambda msg, **kw: logs.append(msg)
+        self.task.info_set = lambda key, value: None
+        self.task.config = {'探险轮次': 20}
+        self.task._dungeon_mode = MODE_EXPLORATION
+        self.task.current_round = 0
+        self.task._mode_round_stats = self.task.new_mode_round_stats()
+        self.task._round_clock = time.time() - 20
+        self.task._leave_on_slot_switch = False
+        self.task.get_round_info = lambda: setattr(self.task, 'current_round', 1)
+        self.assertFalse(self.task.letter_stop_func())
+        self.assertEqual(self.task._mode_round_stats[MODE_EXPLORATION]['rounds'], 1)
+        self.assertEqual(self.task._mode_round_stats[MODE_DRIVE]['rounds'], 0)
+        self.assertEqual(self.task._mode_round_stats[MODE_DEFENCE]['rounds'], 0)
+        self.assertTrue(any('平均每轮' in msg for msg in logs))
 
     # ---- 空窗：没有探险/扼守时按「等待刷新」收工 ----
 

@@ -38,11 +38,17 @@ class TestLetterOpen(TaskTestCase):
                 'random_walk_tick', 'skill_tick', 'config', 'wait_until', '_click_detected',
                 'log_info', 'log_info_notify', 'soundBeep', 'frame_missing',
                 'ensure_auto_rounds_off', 'is_letter_board', 'find_start_interface',
-                'find_result_again_btn')
+                'find_result_again_btn', '_last_slot_logged', '_sim_clock_cache',
+                '_schedule_cache', '_picked_slot_key', '_leave_on_slot_switch',
+                '_round_clock', '_mode_round_stats',
+                '_last_round_seconds', 'simulated_time', 'priority_schedule',
+                'get_mihan_rotation')
 
     def setUp(self):
         # 同一个 task 实例被整个类共用，打了桩要还原，别串到别的用例
         self._saved = {name: getattr(self.task, name) for name in self._PATCHED}
+        # 单测不联网：外部密函轮换数据默认没有
+        self.task.get_mihan_rotation = lambda *args, **kwargs: None
 
     def tearDown(self):
         for name, value in self._saved.items():
@@ -218,6 +224,9 @@ class TestLetterOpen(TaskTestCase):
     def test_pick_drive_away_marks_it_as_self_chosen(self):
         """只有本任务自己挑了「驱离」，图2 里才允许开打；保活/误点进图2 不算。"""
         self.stub_board(BOARD_OCR)
+        self.task.simulated_time = '13:10'  # 0-40 时段：驱离优先级最高
+        self.task._last_slot_logged = None
+        self.task._sim_clock_cache = None
         self.task._click_detected = lambda *a, **k: True
         self.task.wait_until = lambda *a, **k: True
         self.task.ensure_auto_rounds_off = lambda *a, **k: False
@@ -234,12 +243,13 @@ class TestLetterOpen(TaskTestCase):
         self.stub_board([])
         self.assertTrue(self.task.letter_exhausted())
 
-    # ---- 刷新计时：读到的时长 + 1 分钟容错 ----
+    # ---- 刷新计时 ----
 
-    def test_refresh_deadline_adds_one_minute(self):
-        before = time.time()
-        self.assertAlmostEqual(AutoLetterOpenTask.refresh_deadline(120) - before, 180, delta=1.0)
-        self.assertAlmostEqual(AutoLetterOpenTask.refresh_deadline(0) - before, 60, delta=1.0)
+    def test_refresh_deadline_removed(self):
+        """按刷新倒计时到点撤离已去掉（改为按时段优先级切换），不再保留这套换算。"""
+        self.assertFalse(hasattr(AutoLetterOpenTask, 'refresh_deadline'))
+        self.assertFalse(hasattr(AutoLetterOpenTask, 'usable_deadline'))
+        self.assertFalse(hasattr(AutoLetterOpenTask, 'start_screen_refresh_deadline'))
 
     # ---- 空窗期保活：间隔取配置、卡住提醒限频 ----
 
@@ -270,13 +280,6 @@ class TestLetterOpen(TaskTestCase):
         self.task.notify_stuck('卡住了')
         self.assertEqual(calls, ['log', 'notify', 'beep', 'log'],
                          '第一次要弹通知，紧接着的第二次只记日志')
-
-    def test_usable_deadline_drops_expired(self):
-        """过期的刷新时刻要当没有：照用会变成"刚进内层循环就立刻回列表"的空转。"""
-        now = time.time()
-        self.assertIsNone(AutoLetterOpenTask.usable_deadline(None, now))
-        self.assertIsNone(AutoLetterOpenTask.usable_deadline(now - 1, now))
-        self.assertEqual(AutoLetterOpenTask.usable_deadline(now + 100, now), now + 100)
 
     def test_recoverable_stop_only_covers_round_failure(self):
         """用户按停止不能吞，这一局没开成（"任务无法继续"）要吞掉继续跑。
