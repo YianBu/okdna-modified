@@ -85,3 +85,6 @@ ook
 # vendor 下不提交字节码
 vendor/**/__pycache__/
 vendor/**/*.pyc
+
+# 宣传物料（视频/封面/截图），不影响脚本运行，不进仓库
+promo/
