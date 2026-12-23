@@ -139,6 +139,10 @@ class BrowserCaptureMethod(BaseCaptureMethod):
         self.last_height = 0
         self.last_hwnd = 0
         self.exe_full_path = None
+        self.window_adapter = BrowserWindowAdapter(self)
+
+    def get_abs_cords(self, x, y):
+        return self.window_adapter.get_abs_cords(x, y)
 
     def _start_loop(self):
         asyncio.set_event_loop(self.loop)
@@ -466,11 +470,35 @@ class BrowserCaptureMethod(BaseCaptureMethod):
 
 
 class BrowserWindowAdapter:
+    """云游戏浏览器窗口，接口对齐 HwndWindow 中任务会用到的那部分。
+
+    本项目只使用云游戏、没有本地客户端窗口，DeviceManager.hwnd_window 在浏览器
+    模式下指向这个适配器：鼠标范围判断、绝对坐标换算、覆盖层定位都从这里取。
+    输入走页面级 BrowserInteraction，所以不把操作系统前台状态当“在游戏里”。
+    """
+
     def __init__(self, capture):
         self.capture = capture
+        self.visible_monitors = []
+        self.to_handle_mute = True
+        self.title = None
+        self.hwnds = []
+        self.pos_valid = True
+        self.real_x_offset = 0
+        self.real_y_offset = 0
+        self.real_width = 0
+        self.real_height = 0
+        self.scaling = 1.0
+        self.frame_aspect_ratio = 0
+        self.frame_width = 0
+        self.frame_height = 0
 
     @property
     def hwnd(self):
+        return self.capture.hwnd
+
+    @property
+    def top_hwnd(self):
         return self.capture.hwnd
 
     @property
@@ -494,6 +522,46 @@ class BrowserWindowAdapter:
         return self.capture.exe_full_path
 
     @property
+    def hwnd_title(self):
+        if self.title:
+            return self.title
+        try:
+            return win32gui.GetWindowText(self.hwnd) if self.hwnd else ""
+        except Exception:
+            return ""
+
+    @property
+    def visible(self):
+        try:
+            return bool(self.hwnd) and win32gui.IsWindowVisible(self.hwnd)
+        except Exception:
+            return False
+
+    def _client_rect(self):
+        try:
+            if self.hwnd:
+                return win32gui.GetClientRect(self.hwnd)
+        except Exception:
+            pass
+        return 0, 0, 0, 0
+
+    @property
+    def x(self):
+        return self.get_abs_cords(0, 0)[0] if self.hwnd else 0
+
+    @property
+    def y(self):
+        return self.get_abs_cords(0, 0)[1] if self.hwnd else 0
+
+    @property
+    def window_width(self):
+        return self._client_rect()[2]
+
+    @property
+    def window_height(self):
+        return self._client_rect()[3]
+
+    @property
     def capture_target_signature(self):
         return (
             self.hwnd,
@@ -503,6 +571,22 @@ class BrowserWindowAdapter:
             self.capture.y_offset,
             self.capture.exe_full_path,
         )
+
+    def is_foreground(self):
+        # 云游戏不在操作系统前台也能收键（CDP 焦点仿真），统一交给页面级处理。
+        return False
+
+    def bring_to_front(self):
+        return False
+
+    def do_update_window_size(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def get_top_window_cords(self, x, y):
+        return x, y
 
     def get_abs_cords(self, x, y):
         try:
@@ -517,7 +601,7 @@ class BrowserWGC(WindowsGraphicsCaptureMethod):
 
     def __init__(self, browser_method):
         self.browser_method = browser_method
-        super().__init__(BrowserWindowAdapter(browser_method))
+        super().__init__(browser_method.window_adapter)
 
     def crop_image(self, frame):
         if frame is None:

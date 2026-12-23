@@ -386,6 +386,9 @@ class BaseDNATask(BaseTask):
         Returns:
             bool: 如果鼠标在窗口内则返回 True，否则返回 False。
         """
+        if self.is_browser():
+            # 云游戏点击走页面级输入，系统鼠标在哪里不影响脚本，不做挪动。
+            return False
         mouse_x, mouse_y = win32api.GetCursorPos()
         hwnd_window = og.device_manager.hwnd_window
         win_x = hwnd_window.x - (hwnd_window.window_width - hwnd_window.width)
@@ -393,11 +396,13 @@ class BaseDNATask(BaseTask):
 
         return (win_x <= mouse_x < win_x + hwnd_window.window_width) and \
             (win_y <= mouse_y < win_y + hwnd_window.window_height)
-    
+
     def set_mouse_in_window(self):
         """
         设置鼠标在游戏窗口范围内。
         """
+        if self.is_browser():
+            return
         if self.is_mouse_in_window():
             return
         random_x = random.randint(self.width_of_screen(0.2), self.width_of_screen(0.8))
@@ -945,6 +950,9 @@ class BaseDNATask(BaseTask):
         def perform_mouse_jitter(current_drift):
             """执行鼠标微小抖动，返回更新后的漂移量"""
             if not self.afk_config.get("鼠标抖动", True) or self.fidget_params.get("skip_jitter", False):
+                return current_drift
+            if self.is_browser():
+                # 云游戏没有本地客户端窗口，SendInput 只会挪动用户自己的系统鼠标。
                 return current_drift
 
             if self.afk_config.get("鼠标抖动锁定在窗口范围", True):

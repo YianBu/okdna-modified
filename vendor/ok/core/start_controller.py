@@ -6,26 +6,18 @@ from ok import Logger
 from ok.device.capture import BaseWindowsCaptureMethod, BrowserCaptureMethod
 from ok.core.events import communicate
 from ok.core.notifications import alert_error, alert_info
-from ok.util.process import is_admin, execute, WINDOWS_START_METHOD_START
 
 logger = Logger.get_logger(__name__)
 
 
 class StartController:
-    STARTED_WINDOW_MIN_SIZE = (100, 100)
-    STARTED_WINDOW_STABLE_SECONDS = 5
-    STARTED_WINDOW_POLL_INTERVAL = 0.2
-
     def __init__(self, app_config, exit_event):
         self.config = app_config
         self.exit_event = exit_event
         self.handler = Handler(exit_event, __name__)
         self.start_timeout = app_config.get('start_timeout', 60)
         windows_config = app_config.get('windows') or {}
-        self.window_stable_seconds = windows_config.get(
-            'window_stable_seconds', self.STARTED_WINDOW_STABLE_SECONDS)
         self.start_exe = windows_config.get('start_exe', True)
-        self.start_method = windows_config.get('start_method', WINDOWS_START_METHOD_START)
         self.starting = False
 
     @property
@@ -278,39 +270,6 @@ class StartController:
             time.sleep(2)
         return False
 
-    def _wait_until_started_window_stable(self):
-        wait_until = time.monotonic() + self.start_timeout
-        stable_size = None
-        stable_since = None
-        min_width, min_height = self.STARTED_WINDOW_MIN_SIZE
-
-        while not self.exit_event.is_set():
-            if self._cancelled():
-                return False
-            hwnd_window = getattr(og.device_manager, 'hwnd_window', None)
-            if hwnd_window is not None:
-                hwnd_window.do_update_window_size()
-                size = (hwnd_window.width, hwnd_window.height)
-                if hwnd_window.hwnd and size[0] >= min_width and size[1] >= min_height:
-                    now = time.monotonic()
-                    if size != stable_size:
-                        logger.info(f'waiting for started window to stabilize, current size {size[0]}x{size[1]}')
-                        stable_size = size
-                        stable_since = now
-                    elif now - stable_since >= self.window_stable_seconds:
-                        logger.info(f'started window size stable for {self.window_stable_seconds}s: {size[0]}x{size[1]}')
-                        return True
-                else:
-                    stable_size = None
-                    stable_since = None
-
-            remaining_time = wait_until - time.monotonic()
-            if remaining_time <= 0:
-                communicate.starting_emulator.emit(True, self.tr('Start game timeout!'), 0)
-                return False
-            time.sleep(self.STARTED_WINDOW_POLL_INTERVAL)
-        return False
-
     def _wait_until_browser_ready(self):
         """Wait for the cloud-game browser started by DeviceManager.do_refresh().
 
@@ -335,44 +294,17 @@ class StartController:
         return False
 
     def start_device(self, initial_refresh_done=False):
+        """只使用云游戏：等 Edge 浏览器窗口就绪，不再启动本地客户端。"""
         device = og.device_manager.get_preferred_device()
         logger.info(f'start_device: {device}')
 
-        if device and not device['connected']:
-            if device.get('device') == 'browser':
-                if not self._wait_until_browser_ready():
-                    return False
-            else:
-                if device['device'] == "windows" and not is_admin():
-                    communicate.starting_emulator.emit(True,
-                                                       self.tr("PC version requires admin privileges, Please restart this app with admin privileges!"),
-                                                       0)
-                    communicate.restart_admin.emit()
-                    return False
-                path = og.device_manager.get_exe_path(device)
-                if path:
-                    logger.info(f"starting game {path}")
-                    args = None
-                    dx11_config = og.global_config.get_config('Launch with DX11')
-                    if dx11_config and dx11_config.get('Launch with DX11'):
-                        args = "-dx11 -d3d11 -force-d3d11"
-                    if device['device'] == "windows":
-                        launch_arguments = (self.config.get('windows') or {}).get('launch_arguments')
-                        if callable(launch_arguments):
-                            launch_arguments = launch_arguments()
-                        if launch_arguments:
-                            args = f'{args or ""} {launch_arguments}'.strip()
-                    if not execute(path, arguments=args, start_method=self.start_method):
-                        communicate.starting_emulator.emit(True, self.tr("Start game failed, please start game first"), 0)
-                        return False
-                    if device['device'] == "windows" and not self._wait_until_started_window_stable():
-                        return False
-                    if not self._wait_until_device_ready():
-                        return False
-                else:
-                    communicate.starting_emulator.emit(True,
-                                                       self.tr('Game path does not exist, Please open game manually!'), 0)
-                    return False
+        if device is None or device.get('device') != 'browser':
+            communicate.starting_emulator.emit(
+                True, self.tr('未找到云游戏窗口，请确认系统为 Win11 且已安装 Edge'), 0)
+            return False
+        if not device['connected']:
+            if not self._wait_until_browser_ready():
+                return False
         elif not self._wait_until_device_ready(refresh_first=not initial_refresh_done):
             return False
         communicate.starting_emulator.emit(True, None, 0)
@@ -479,10 +411,10 @@ class StartController:
     def check_device_error(self):
         try:
             device = og.device_manager.get_preferred_device()
+            if not device:
+                return self.tr('未找到云游戏窗口，请确认系统为 Win11 且已安装 Edge')
             error_msg = self.tr("{} is not connected, please select the game window.").format(
                 device['nick'])
-            if not device:
-                return self.tr('No game selected!')
             if og.device_manager.capture_method is None:
                 return self.tr("Selected capture method is not supported by the game or your system!")
             if not og.device_manager.device_connected():

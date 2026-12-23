@@ -133,17 +133,7 @@ config = {
             "use_openvino": True,
         },
     },
-    "windows": {  # required  when supporting windows game
-        "exe": ["EM-Win64-Shipping.exe"],
-        "hwnd_class": "UnrealWindow",  # 增加重名检查准确度
-        "interaction": "PostMessage",  # 支持大多数PC游戏后台点击
-        "capture_method": [
-            "WGC",
-            "BitBlt_RenderFull",
-        ],  # Windows版本支持的话, 优先使用WGC, 否则使用BitBlt_Full
-        "check_hdr": False,  # 当用户开启AutoHDR时候提示用户, 但不禁止使用
-        "force_no_hdr": False,  # True=当用户开启AutoHDR时候禁止使用
-    },
+    # 只使用云游戏（Edge 浏览器采集）。不再支持/启动本地 PC 客户端，不配置 windows 段。
     "browser": {
         "url": "https://dna.yingxiong.com/cloudgame/",
         # 云游戏窗口内容区尺寸（不是屏幕分辨率）。必须保持 16:9，

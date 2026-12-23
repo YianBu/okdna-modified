@@ -111,7 +111,8 @@
 - 手动备份统一放到 `C:\Users\Administrator\Desktop\okdna备份`，不要新增到 `ok-dna\backups`。
 - **云游戏窗口分辨率锁定**：globals.py 给 BrowserCaptureMethod.start_browser 打了补丁，并在 Globals 起一个后台线程，每 2 秒把 BrowserCaptureMethod 自己的 Edge 窗口锁回 config 里的 browser.resolution（1600×900）。原因是 ok 框架会把手动缩小后的实际尺寸写回 _size，之后一直停在缩小尺寸；窗口最小化时不动，最大化会先还原再改回。
 - **只剩 vendor/ok 一份**：ok-script 已从依赖里移除（requirements/pyproject 用显式依赖代替），CI 不再 inline ok，测试和构建都用 vendor；tools/set_version.py 负责把 tag 写进 src/config.py。
-- **云游戏采集补丁（vendor/ok）**：browser.py 允许 page.goto 超时后继续、页面标题为空时回退到最大的 Chromium 窗口、页面已开但没挂上 WGC 会自动重连；DeviceManager 先刷浏览器设备再刷 PC 设备。
+- **云游戏采集补丁（vendor/ok）**：browser.py 允许 page.goto 超时后继续、页面标题为空时回退到最大的 Chromium 窗口、页面已开但没挂上 WGC 会自动重连；DeviceManager 先刷浏览器设备（不再枚举 PC 窗口）。
+- **只使用云游戏，不启动本地客户端**：`src/config.py` 没有 `windows` 段（原来的 `EM-Win64-Shipping.exe` 客户端配置已删）；`StartController.start_device` 只等云游戏浏览器就绪，不再启动客户端 exe、不回退 PC 窗口、不需要管理员权限；找不到浏览器设备时提示「未找到云游戏窗口…」。云游戏模式下 `DeviceManager.hwnd_window` 指向 `browser.py` 的 `BrowserWindowAdapter`（提供任务/覆盖层会用的 HwndWindow 接口，`is_foreground()` 恒为 False），`GenshinInteraction` 在浏览器采集下不发 `WM_ACTIVATE`；`DeviceManager.stop_hwnd` 不会去杀 Edge。`BaseDNATask` 的鼠标锁定/抖动在浏览器模式下不挪系统鼠标（云游戏点击是页面级输入）。
 - **云游戏 ESC 焦点**：浏览器页面加 focus 模拟（CDP 焦点仿真 + window.focus，不把窗口拉到前台）并关掉假 pointer lock；press_esc_until 第一次 ESC 没反应会点一下画面取焦点再重试，退本/开菜单/密函回列表都走它。数字配置最小值改为 0（0 = 关闭/不限制），需要非 0 的用 min: 1 显式声明。
 - 本地打包（PyInstaller，约 3~5 分钟）只在用户明确要求、或要出冻结版/发布时做；
   打包脚本是仓库里的 `build_exe.spec`。

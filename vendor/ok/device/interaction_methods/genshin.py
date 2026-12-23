@@ -47,6 +47,11 @@ class GenshinInteraction(BaseInteraction):
     def hwnd(self):
         return self.hwnd_window.hwnd
 
+    def _is_browser_capture(self):
+        # 云游戏只有页面级输入，没有可投递 WM_ACTIVATE 的原生游戏窗口。
+        from ok.device.capture_methods.browser import BrowserCaptureMethod
+        return isinstance(self.capture, BrowserCaptureMethod)
+
     def do_post_scroll(self, x, y, scroll_amount):
         # Calculate the wParam
         # Positive scroll_amount indicates scroll up, negative is scroll down
@@ -209,11 +214,14 @@ class GenshinInteraction(BaseInteraction):
     def activate(self):
         logger.debug(f'GenshinInteraction activate {self.hwnd}')
         self.hwnd_window.to_handle_mute = False
+        if self._is_browser_capture():
+            return
         self.post_interaction.activate()
 
     def deactivate(self):
         logger.debug('GenshinInteraction deactivate')
-        self.post_interaction.deactivate()
+        if not self._is_browser_capture():
+            self.post_interaction.deactivate()
         self.hwnd_window.to_handle_mute = True
 
     def try_activate(self):

@@ -125,7 +125,8 @@ class DeviceManager:
         logger.info('__init__ end')
 
     def stop_hwnd(self):
-        if self.hwnd_window:
+        # 云游戏模式下 hwnd_window 是浏览器适配器，exe 是用户的 Edge，绝不能去杀。
+        if self.hwnd_window and not isinstance(self.capture_method, BrowserCaptureMethod):
             logger.info(f'stop_hwnd {self.hwnd_window.exe_full_path}')
             if self.hwnd_window.exe_full_path:
                 kill_exe(abs_path=self.hwnd_window.exe_full_path)
@@ -653,20 +654,6 @@ class DeviceManager:
     def start(self):
         self.handler.post(self.do_start, remove_existing=True, skip_if_running=True)
 
-    def fallback_to_windows(self):
-        """Use the PC client when the preferred cloud-game browser is unavailable."""
-        pc_device = next((device for device in self.get_devices()
-                          if device.get('device') == 'windows'), None)
-        if pc_device is None:
-            logger.warning('browser device unavailable and no PC device to fall back to')
-            return False
-        logger.warning('browser device unavailable, falling back to PC device')
-        self.config['preferred'] = pc_device['imei']
-        self.config['capture'] = 'windows'
-        if pc_device.get('real_hwnd'):
-            self.select_hwnd(pc_device.get('exe'), pc_device.get('real_hwnd'))
-        return True
-
     def do_start(self, notify=True):
         logger.debug(f'do_start')
         preferred = self.get_preferred_device()
@@ -699,6 +686,7 @@ class DeviceManager:
                         self.capture_method.close()
                     self.capture_method = BrowserCaptureMethod(
                         self.browser_config, self.exit_event, global_config=self.global_config)
+                self.hwnd_window = self.capture_method.window_adapter
                 if not isinstance(self.interaction, BrowserInteraction):
                     self.interaction = BrowserInteraction(self.capture_method)
 
@@ -709,8 +697,6 @@ class DeviceManager:
             except Exception as error:
                 logger.warning(f'browser start failed: {error}')
                 preferred['connected'] = False
-            if not preferred.get('connected') and self.fallback_to_windows():
-                return self.do_start(notify=notify)
         else:
             width, height = self.get_resolution()
             if self.config.get('capture') == "windows":
