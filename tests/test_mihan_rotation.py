@@ -196,6 +196,8 @@ class TestLetterOpenWeights(TaskTestCase):
         '_rotation_hour_handled', '_last_rotation_signature',
         '_mihan_rotation_source', '_last_rotation_error', '_last_rotation_error_at',
         '_board_cache', '_board_cache_time', '_auto_rounds_off_confirmed',
+        '_pre_hour_reset_hour', '_weight_order_locked', '_last_weight_info_text',
+        'update_rounds_info', 'get_round_info',
     )
 
     def setUp(self):
@@ -211,8 +213,11 @@ class TestLetterOpenWeights(TaskTestCase):
         self.task._sim_clock_cache = None
         self.task._last_slot_logged = None
         self.task._last_weight_logged = None
+        self.task._weight_order_locked = None
+        self.task._last_weight_info_text = ""
         self.task._entry_rounds_done = 0
         self.task._entry_letter_count = None
+        self.task._pre_hour_reset_hour = None
 
     def tearDown(self):
         for name, value in self._saved.items():
@@ -247,6 +252,13 @@ class TestLetterOpenWeights(TaskTestCase):
         self.assertEqual(self.task.config_type['探险轮次']['max'], MAX_ROUNDS)
         self.assertEqual(self.task.config_type['扼守轮次']['max'], MAX_ROUNDS)
         self.assertEqual(MAX_ROUNDS, 98)
+        self.assertEqual(self.task.default_config['整点前退本重进(分钟)'], 10)
+        self.assertIn('整点前退本重进(分钟)', self.task.config_description)
+        self.assertEqual(self.task.config_type['整点前退本重进(分钟)']['max'], 30)
+        self.task.config = {'整点前退本重进(分钟)': 99}
+        self.assertEqual(self.task.pre_hour_reset_lead_minutes(), 30.0)
+        self.task.config = {'整点前退本重进(分钟)': 'bad'}
+        self.assertEqual(self.task.pre_hour_reset_lead_minutes(), 10.0)
         self.task.config = {'探险轮次': 120, '扼守轮次': 99}
         self.assertEqual(self.task.rounds_for_mode(MODE_EXPLORATION), 98, '超过上限按 98 截断')
         self.assertEqual(self.task.rounds_for_mode(MODE_DEFENCE), 98)
@@ -316,8 +328,8 @@ class TestLetterOpenWeights(TaskTestCase):
         self.task._schedule_cache = None
         self.task._last_slot_logged = None
 
-    def test_first_40_minutes_follows_weight_before_late_rules(self):
-        """前 40 分钟仍按权重优先：权重最高栏就算只有驱离也先打它。"""
+    def test_weight_column_beats_mode_priority(self):
+        """跨栏以栏目权重为准：魔之楔 100 张只开驱离也先打它（动态权重优先）。"""
         self.set_clock('13:20')
         self.task.config = {'权重模式': WEIGHT_MODE_DYNAMIC}
         ok, clicked = self.pick(self.board_with(
@@ -327,30 +339,30 @@ class TestLetterOpenWeights(TaskTestCase):
         self.assertEqual(self.task._picked_column_index, 2)
         self.assertEqual(clicked[0].name, '驱离')
 
-    def test_late_20_minutes_example_prefers_late_modes_then_weight(self):
-        """后 20 分钟：角色40扼守 / 武器60探险 / 魔之楔100驱离 -> 打权重更高的武器探险。"""
+    def test_highest_weight_no_playable_falls_to_next_weight(self):
+        """角色40扼守 / 武器60探险 / 魔之楔100只有不能打的调停 -> 打权重更高的武器探险。"""
         self.set_clock('13:50')
         self.task.config = {'权重模式': WEIGHT_MODE_DYNAMIC}
         ok, clicked = self.pick(self.board_with(
-            [40, 60, 100], [['扼守/无尽'], ['探险/无尽'], ['驱离']]))
+            [40, 60, 100], [['扼守/无尽'], ['探险/无尽'], ['调停']]))
         self.assertTrue(ok)
         self.assertEqual(self.task._dungeon_mode, MODE_EXPLORATION)
         self.assertEqual(self.task._picked_column_index, 1)
         self.assertEqual(clicked[0].name, '探险/无尽')
 
-    def test_late_20_minutes_defence_beats_exploration_in_same_column(self):
-        """后 20 分钟同一栏里同时有扼守和探险时，扼守 > 探险。"""
+    def test_mode_priority_all_day_defence_beats_exploration_in_same_column(self):
+        """同一栏里同时有扼守和探险时全天都是 扼守 > 探险。"""
         self.set_clock('13:50')
         self.task.config = {'权重模式': WEIGHT_MODE_DYNAMIC}
         ok, clicked = self.pick(self.board_with(
-            [40, 60, 100], [['扼守/无尽'], ['探险/无尽', '扼守'], ['驱离']]))
+            [40, 60, 100], [['扼守/无尽'], ['探险/无尽', '扼守'], ['调停']]))
         self.assertTrue(ok)
         self.assertEqual(self.task._dungeon_mode, MODE_DEFENCE)
         self.assertEqual(self.task._picked_column_index, 1)
         self.assertEqual(clicked[0].name, '扼守')
 
-    def test_late_20_minutes_tie_prefers_defence(self):
-        """后 20 分钟两栏密函数一致时，优先打扼守那栏（哪怕探险栏在更靠前的栏）。"""
+    def test_equal_counts_prefer_defence_column(self):
+        """两栏持有数一致时，优先打扼守那栏（哪怕探险栏在更靠前的栏）。"""
         self.set_clock('13:50')
         self.task.config = {'权重模式': WEIGHT_MODE_DYNAMIC}
         ok, clicked = self.pick(self.board_with(
@@ -360,8 +372,8 @@ class TestLetterOpenWeights(TaskTestCase):
         self.assertEqual(self.task._picked_column_index, 1)
         self.assertEqual(clicked[0].name, '扼守/无尽')
 
-    def test_late_20_minutes_falls_back_to_other_modes(self):
-        """后 20 分钟没有任何栏有扼守/探险时，才轮到驱离等「其他一切」按权重挑。"""
+    def test_only_other_modes_playable_still_picks_highest_weight(self):
+        """所有可打栏都只有驱离等「其他模式」时，仍按权重挑。"""
         self.set_clock('13:50')
         self.task.config = {'权重模式': WEIGHT_MODE_DYNAMIC}
         ok, clicked = self.pick(self.board_with(
@@ -371,8 +383,8 @@ class TestLetterOpenWeights(TaskTestCase):
         self.assertEqual(self.task._picked_column_index, 2)
         self.assertEqual(clicked[0].name, '驱离')
 
-    def test_late_20_minutes_custom_weight_orders_eligible_columns(self):
-        """后 20 分钟里符合扼守/探险的栏也按自定义权重挑，不按持有数。"""
+    def test_custom_weight_orders_columns_even_with_mode_priority(self):
+        """自定义权重下按「栏目权重」挑栏，不按持有数。"""
         self.set_clock('13:50')
         self.task.config = {'权重模式': WEIGHT_MODE_CUSTOM,
                             '栏目权重': DEFAULT_COLUMN_WEIGHT_ORDER}
@@ -382,6 +394,31 @@ class TestLetterOpenWeights(TaskTestCase):
         self.assertEqual(self.task._dungeon_mode, MODE_DEFENCE)
         self.assertEqual(self.task._picked_column_index, 0)
         self.assertEqual(clicked[0].name, '扼守/无尽')
+
+    def test_live_deduction_updates_display_but_order_locked_until_selection(self):
+        """数量实时扣减显示，但权重顺序锁定到下次在密函选择界面重排（防来回切栏）。"""
+        info = []
+        self.task.info_set = lambda key, value: info.append((key, value))
+        self.task.config = {'权重模式': WEIGHT_MODE_DYNAMIC}
+        ok, _ = self.pick(self.board_with(
+            [40, 60, 100], [['扼守/无尽'], ['探险/无尽'], ['驱离']]))
+        self.assertTrue(ok)
+        self.assertEqual(self.task._weight_order_locked, (2, 1, 0))
+        # 模拟当前栏（魔之楔）已打 50 轮：实时剩余 50，已经小于武器 60
+        self.task._entry_rounds_done = 50
+        self.task.current_round = 0
+        self.assertEqual(self.task.estimated_column_counts(), [40, 60, 50])
+        self.task.update_rounds_info()
+        weight_texts = [value for key, value in info if key == '栏目权重']
+        self.assertEqual(weight_texts[-1], '魔之楔(50)>武器(60)>角色(40)',
+                         '数量实时扣减，但顺序仍保持选择时锁定的 魔之楔>武器>角色')
+        # 下次回到密函选择界面，按最新数量重新排权重：武器(60) > 魔之楔(50) > 角色(40)
+        ok2, clicked2 = self.pick(self.board_with(
+            [40, 60, 50], [['扼守/无尽'], ['探险/无尽'], ['驱离']]))
+        self.assertTrue(ok2)
+        self.assertEqual(self.task._weight_order_locked, (1, 2, 0))
+        self.assertEqual(self.task._picked_column_index, 1)
+        self.assertEqual(clicked2[0].name, '探险/无尽')
 
     def test_pick_fuzzy_matches_garbled_name_with_rotation(self):
         """列表 OCR 把「驱离」认成「驱璃」时，用该栏当前开放的轮换名单纠偏。"""
@@ -498,22 +535,23 @@ class TestLetterOpenWeights(TaskTestCase):
         self.assertTrue(any('继续尽可能打完这一栏' in msg for msg in logs))
 
     def test_walk_mode_ignores_slot_switch_mid_column(self):
-        """探险/扼守跨过 40 分边界也不置撤离标志，继续打完当前栏。"""
+        """自定义时段表跨过边界时，探险/扼守也不置撤离标志，继续打完当前栏。"""
         logs = []
         self.task.log_info = lambda msg, **kw: logs.append(msg)
+        self.task.priority_schedule = '0-40 扼守>探险>驱离\n40-60 驱离>探险>扼守'
+        self.task._schedule_cache = None
+        self.task._picked_slot_key = (0, 40)
+        self.task._leave_on_slot_switch = False
         self.task.config = {}
         self.task._dungeon_mode = MODE_DEFENCE
         self.task.simulated_time = '13:35'
         self.task._sim_clock_cache = None
-        self.task._schedule_cache = None
-        self.task._picked_slot_key = (0, 40)
-        self.task._leave_on_slot_switch = False
         self.assertFalse(self.task.check_slot_change())
         self.assertFalse(self.task._leave_on_slot_switch)
         self.task.simulated_time = '13:45'
         self.task._sim_clock_cache = None
         self.assertFalse(self.task.check_slot_change())
-        self.assertFalse(self.task._leave_on_slot_switch, '探险/扼守不中途按 40 分边界撤离')
+        self.assertFalse(self.task._leave_on_slot_switch, '探险/扼守不中途按边界撤离')
         self.assertTrue(any('继续打完这一栏' in msg for msg in logs))
 
     def test_hour_rotation_switch_noop_when_already_on_top_column(self):
@@ -526,6 +564,59 @@ class TestLetterOpenWeights(TaskTestCase):
         self.task._rotation_hour_handled = None
         self.assertFalse(self.task.check_mihan_rotation_switch())
         self.assertFalse(self.task._leave_on_slot_switch)
+
+    # ---- 整点前退本重进（延长无尽模式时间）----
+
+    def test_pre_hour_reset_window_and_conditions(self):
+        self.set_clock('13:40')
+        self.task.config = {'整点前退本重进(分钟)': 10}
+        self.task.get_mihan_rotation = lambda *a, **k: CURRENT_ROTATION
+        self.task._picked_column_index = 2  # 魔之楔 本小时有 探险/无尽
+        self.task._dungeon_mode = MODE_EXPLORATION
+        self.assertIsNone(self.task.pre_hour_reset_window_left(), '13:40 还没到 :50 窗口')
+        self.assertFalse(self.task.should_pre_hour_reset())
+        self.set_clock('13:50')
+        self.assertTrue(self.task.pre_hour_reset_window_left() > 0)
+        self.assertTrue(self.task.should_pre_hour_reset())
+        # 本小时触发一次后不再重复
+        self.task._pre_hour_reset_hour = self.task.current_hour_key()
+        self.assertFalse(self.task.should_pre_hour_reset())
+        self.task._pre_hour_reset_hour = None
+        # 驱离不进这个流程
+        self.task._dungeon_mode = MODE_DRIVE
+        self.assertFalse(self.task.should_pre_hour_reset())
+        # 当前栏本小时开放名单里没有同模式任务 -> 不能重进（会选不到密函）
+        self.task._dungeon_mode = MODE_EXPLORATION
+        no_explore = {
+            'id': 2, 'created_at_ms': time.time() * 1000 - 60_000,
+            'columns': (('探险/无尽',), ('探险/无尽',), ('驱离', '追缉', '调停')),
+        }
+        self.task.get_mihan_rotation = lambda *a, **k: no_explore
+        self.assertFalse(self.task.should_pre_hour_reset())
+        # 配置 0 关闭
+        self.task.get_mihan_rotation = lambda *a, **k: CURRENT_ROTATION
+        self.task.config = {'整点前退本重进(分钟)': 0}
+        self.assertFalse(self.task.should_pre_hour_reset())
+
+    def test_letter_stop_func_triggers_pre_hour_reset_once(self):
+        logs = []
+        self.set_clock('13:50')
+        self.task.config = {'整点前退本重进(分钟)': 10}
+        self.task.get_mihan_rotation = lambda *a, **k: CURRENT_ROTATION
+        self.task._dungeon_mode = MODE_EXPLORATION
+        self.task._picked_column_index = 2
+        self.task._leave_on_slot_switch = False
+        self.task._pre_hour_reset_hour = None
+        self.task.current_round = 5
+        self.task._entry_letter_count = 100
+        self.task._entry_rounds_done = 0
+        self.task.get_round_info = lambda: None
+        self.task.update_rounds_info = lambda: None
+        self.task.log_info = lambda msg, **kw: logs.append(msg)
+        self.assertTrue(self.task.letter_stop_func(), '临近整点且任务仍开放 -> 提前退本重进')
+        self.assertEqual(self.task._pre_hour_reset_hour, self.task.current_hour_key())
+        self.assertTrue(any('退本重进重置本局轮次' in msg for msg in logs))
+        self.assertFalse(self.task.letter_stop_func(), '同小时已触发过，不再重复')
 
 
 if __name__ == '__main__':

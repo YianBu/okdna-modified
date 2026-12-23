@@ -90,8 +90,8 @@ AUTO_ROUNDS_ATTEMPTS = len(AUTO_ROUNDS_CLICK_DX)
 # 再把「放弃挑战」状态机跑一遍，整晚都在局内按 ESC 退不出来。
 MAX_GIVE_UP_FAILURES = 2
 
-# 三种委托混在列表那三栏里，挑的时候按优先级来（默认兜底 驱离 > 探险 > 扼守；
-# 实际优先级由任务类的 priority_schedule 按系统时间动态决定，见 DEFAULT_PRIORITY_SCHEDULE）：
+# 三种委托混在列表那三栏里，同一栏里同时开放多种时按优先级挑（默认兜底 驱离 > 探险 > 扼守；
+# 实际顺序由任务类的 priority_schedule 决定，默认全天 扼守 > 探险 > 驱离）：
 #   * 驱离：走原来的流程（进本只放技能，不判图不走位）；
 #   * 探险 / 扼守：进本先判地图 + 走位 + 破解（DungeonActionMixin 那套）。
 MODE_DRIVE = "驱离"
@@ -99,12 +99,12 @@ TASK_MODES = (MODE_DRIVE, MODE_EXPLORATION, MODE_DEFENCE)
 WALK_MODES = (MODE_EXPLORATION, MODE_DEFENCE)
 # 每轮耗时按模式分开统计，显示顺序：驱离 / 扼守 / 探险（三列）
 ROUND_STATS_MODES = (MODE_DRIVE, MODE_DEFENCE, MODE_EXPLORATION)
-# 整点刷新：每个小时是一个循环，按「小时内的分钟区间」动态切换优先级。
-# 0-40 分 驱离>扼守>探险；40-60 分（临近刷新）扼守>探险>驱离。
+# 同一栏里的模式优先级（实测：扼守 27.4s/轮、探险 28.9s/轮、驱离 40.7s/轮；
+# 驱离每轮都要重新加载副本，耗时明显更高）。默认全天 扼守>探险>驱离，不再按时段切换。
 # 每行格式「起始分钟-结束分钟 模式>模式>模式」，结束分钟写 60 表示整点；
 # 没命中任何时段或整张表都解析不出来时，用 TASK_MODES 的兜底顺序。
 # 不做成界面配置：要改直接改任务类上的 priority_schedule / simulated_time。
-DEFAULT_PRIORITY_SCHEDULE = "0-40 驱离>扼守>探险\n40-60 扼守>探险>驱离"
+DEFAULT_PRIORITY_SCHEDULE = "0-60 扼守>探险>驱离"
 PRIORITY_RULE_RE = re.compile(r'^\s*(\d{1,2})\s*[-~－—]\s*(\d{1,2})\s*[:：]?\s*(.+?)\s*$')
 PRIORITY_SPLIT_RE = re.compile(r'[>＞→]')
 # 模拟时钟（simulated_time）：HH:MM
@@ -124,10 +124,13 @@ WEIGHT_MODE_CUSTOM = "自定义权重"
 WEIGHT_MODES = (WEIGHT_MODE_DYNAMIC, WEIGHT_MODE_CUSTOM)
 DEFAULT_COLUMN_WEIGHT_ORDER = "角色>武器>魔之楔"
 COLUMN_ORDER_SPLIT_RE = re.compile(r'[>＞→,，]')
-# 后 20 分钟（40-60 分）：扼守 > 探险 > 其他一切。优先打有扼守/探险的栏，
-# 这些栏里再按栏目权重挑；都没有才轮到驱离等其他模式。
-LATE_HOUR_START_MINUTE = 40
-LATE_HOUR_MODES = (MODE_DEFENCE, MODE_EXPLORATION)
+# 整点前退本重进：临近整点的最后这么多分钟内（默认 10 分钟，即 :50 起），
+# 正在打探险/扼守就提前退本走「再次进行」重进同一任务，把每局 98 轮计数重置，
+# 趁密函还在当前小时的开放名单里把这一局续上，尽量延长无尽模式能打的时间。
+PRE_HOUR_RESET_LEAD_MINUTES_DEFAULT = 10
+PRE_HOUR_RESET_LEAD_MINUTES_MAX = 30
+# 离整点不足这么多秒就不冒险重进了，免得刚退出就刷新、选不到原来的密函
+PRE_HOUR_RESET_MIN_LEFT_SECONDS = 60
 # 外部密函轮换数据取不到时的提醒间隔（秒）
 ROTATION_ERROR_LOG_INTERVAL_SECONDS = 600
 
@@ -135,9 +138,10 @@ ROTATION_ERROR_LOG_INTERVAL_SECONDS = 600
 class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsion):
     """全自动「自动开密函」：在委托密函列表里挑任务开密函，一直打到不能再打。
 
-    **看列表上有什么就挑什么，优先级 驱离 > 探险 > 扼守**（三种任务混在那三栏里）：
+    **全部按栏目权重挑栏，同一栏里模式优先级全天统一为 扼守 > 探险 > 驱离**：
 
-      * 驱离：进本只放技能（老行为，不判图不走位）；
+      * 驱离：进本只放技能（老行为，不判图不走位）；但每轮都要重新加载副本，
+        实测约 40.7 秒/轮（扼守 27.4、探险 28.9），所以同栏里排最后；
       * 探险 / 扼守：进本先判地图、走位、破解机关（DungeonActionMixin 那套），每进一局
         走一次；进一次本按「探险轮次」/「扼守轮次」打满一轮就撤离到结算界面点「再次进行」
         重开一局。
@@ -146,8 +150,8 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
     图2 = 某个密函任务的开始界面，也就是「自动驱离」平时开工的那个界面。
 
     流程：
-      1) 图1：读三栏的「持有数」，在**勾了**的栏里挑优先级最高的任务（驱离 > 探险 > 扼守，
-         见下「栏目选择」），持有数>0 才点它进图2；
+      1) 图1：读三栏的「持有数」，按栏目权重（动态/自定义）在**勾了**的栏里从高到低看，
+         每栏挑该栏开放的最高优先级模式（扼守 > 探险 > 驱离），持有数>0 才点它进图2；
          （图2 只有从图1 点任务才进得去，别处到不了）
       2) 图2：点「选择密函」开打。打完一把游戏给的是**结算界面**（委托完成 / 再次进行 /
          退出委托），所以内层循环就在结算界面点「再次进行」-> 密函选择 -> 打 -> 密函奖励
@@ -156,7 +160,7 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
            - 密函选择弹窗里能选的密函卡都没了（只剩「⊘ 不使用」，卡牌那一条读不到持有数）
              -> 这一栏的密函开完了；
            - 这一栏累计打满了持有数上限（每打一轮消耗一张）；
-           - 时段优先级切换了（如 13:40 从 0-40 那段切到 40-60 那段）；
+           - 自定义 priority_schedule 跨过时段边界（默认全天一个时段，不会发生）；
            - 连续 LETTER_FLOW_STALL_TIME_OUT 秒认不出任何密函流程界面（当前委托失效等）；
            - 游戏自己把我们踢回了图1 列表。
         不再按刷新倒计时到点就撤离：一个时段内会一直打当前这一栏，直到上面这些情况。
@@ -169,28 +173,35 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
       勾了哪几栏就打哪几栏的密函本。没勾的那栏跳过（哪怕它持有数>0、有可打的任务也不碰），
       只看勾上的栏。三栏一个都没勾时等于没有可打的委托，走「等待刷新」。
 
-    时段优先级（整点刷新，每小时一个循环，按小时内的分钟区间切换）：
-      0-40 分 驱离>扼守>探险，40-60 分（临近刷新）扼守>探险>驱离；写死在任务类的
-      priority_schedule 里（不做成界面配置，要改直接改代码）。每次从列表挑任务都按当前
-      时间算优先级；运行中时段切换了（如 13:40 切到 13:40-14:00 那段），驱离处理完当前
-      这一局就回列表按新优先级重新挑；探险/扼守不中途撤离，尽可能打完当前这一栏，退本
-      回列表再按当时的时段/持有数重新选。调试时给任务类的 simulated_time 填 HH:MM 可把
-      时钟锚到指定时刻，留空则用系统实时时间。
+    模式优先级（同一栏里挑哪种副本；全天统一，不再按时段切换）：
+      默认 扼守 > 探险 > 驱离，写死在任务类的 priority_schedule 里（不做成界面配置，
+      要改直接改代码）。跨栏仍以栏目权重为准（比如魔之楔还有 300 多张没开，哪怕它
+      只开驱离也按动态权重先打它；小时刷新不一定每小时都刷得出能打的模式）。
+      拿不到任何靠前模式时本来就是按权重逐栏兜底。调试时给任务类的 simulated_time
+      填 HH:MM 可把时钟锚到指定时刻，留空则用系统实时时间。
 
-    栏目权重（角色 / 武器 / 魔之楔 三栏之间先打哪栏，优先于上面三种模式的排序）：
+    栏目权重（角色 / 武器 / 魔之楔 三栏之间先打哪栏，优先于模式优先级）：
       * 动态权重（默认）：每次看列表时按三栏「持有数」（要开的密函数量）从多到少排，
-        多的先打，同数量按 角色>武器>魔之楔；
+        多的先打；**两栏持有数一致时优先打开出扼守的栏**，再按 探险 > 驱离，
+        同模式按 角色>武器>魔之楔；
       * 自定义权重：按配置「栏目权重」里写的顺序打，默认 角色>武器>魔之楔。
-      同一栏里同时开放多种可打委托时，再按上面的时段优先级挑模式。
-      **前 40 分钟**直接按栏目权重挑栏；**后 20 分钟（40-60 分）**：
-      扼守>探险>其他一切 —— 先只看有扼守或探险的栏，再在这些栏里按权重挑
-      （同栏时扼守优于探险；两栏密函数一致时优先打扼守）；这些栏都没有才轮到
-      驱离等其他全部。持有数只在列表上读，进了探险/扼守就尽可能打完这一栏，
-      不实时扣减数量、不中途改权重。
+      同一栏里同时开放多种可打委托时，再按上面的模式优先级挑。运行中可以实时扣减
+      当前栏持有数刷新显示（estimated_column_counts / refresh_live_column_weights），
+      但**权重顺序锁定到下次回到密函选择界面（列表）才重排**，避免打完一把权重反转
+      就在两栏之间来回退本切换。进了探险/扼守就尽可能打完这一栏，不中途改权重。
+
+    整点前退本重进（延长无尽模式能打的时间）：
+      配置「整点前退本重进(分钟)」默认 10（即每小时 :50 起）。正在打探险/扼守、
+      当前密函在这一小时的开放名单里仍然有同模式任务时，在下一个行动抉择提前终止本局，
+      走「再次进行 -> 选择密函」重进同一任务把每局 98 轮计数重置，这样进入整点刷新后
+      还能继续在已开的副本里刷「继续任务」，尽量延长无尽模式能打的时间。每小时只触发
+      一次；离整点不足 1 分钟不冒险重进；DNA 轮换数据确认当前栏本小时有同模式才做
+      （否则「再次进行」会像 10:25/11:14 那样选不到密函报「任务无法继续」）。
+      配置 0 关闭。
 
     外部密函轮换数据（dna-builder 公开接口，每小时整点后约 1~2 分钟更新）：
       整点新一小时的开放名单到了以后，看最高权重栏有没有驱离/探险/扼守；有且当前
-      正在打别的栏，就处理完当前这一波/这一局回列表改打它（整点撤离）。探险/扼守
+      正在打别的栏（驱离），就处理完当前这一局回列表改打它（整点撤离）。探险/扼守
       进了本就不打断，打完当前栏退本回列表再选。列表 OCR 认糊的任务名也会用它在该栏
       当前开放名单里纠偏；数据取不到或过期时照常只用 OCR。
 
@@ -238,6 +249,7 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
             "使用密函轮换数据": True,
             "等待刷新": True,
             "空窗保活间隔(分钟)": KEEPALIVE_INTERVAL_MINUTES_DEFAULT,
+            "整点前退本重进(分钟)": PRE_HOUR_RESET_LEAD_MINUTES_DEFAULT,
             "探险轮次": DEFAULT_ROUNDS,
             "扼守轮次": DEFAULT_ROUNDS,
         })
@@ -253,6 +265,9 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
             "等待刷新": "列表里暂时没有可打的任务时，等它下次刷新后再扫一遍；关掉则直接结束任务",
             "空窗保活间隔(分钟)": "空窗期每隔这么多分钟点进一个委托再退出来，避免云游戏判定"
                                 "「长时间未操作」而断线（实测 30~59 分钟之间会被踢，默认 10 分钟留余量）",
+            "整点前退本重进(分钟)": "还是在打探险/扼守时，临近整点的最后这么多分钟（默认 10，"
+                                    "即 :50 起）提前退本走「再次进行」重进同一任务，重置每局 98 轮计数，"
+                                    "趁当前小时密函仍开放，尽量延长无尽模式能打的时间；0 = 关闭",
             "探险轮次": "探险模式下，进一次本打多少轮（默认 20，上限 98）",
             "扼守轮次": "扼守模式下，进一次本打多少轮（默认 20，上限 98）",
         })
@@ -269,6 +284,10 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
         # 探险/扼守每局轮次上限 98（配置界面限制 + rounds_for_mode 里兜底截断）
         for key in ("探险轮次", "扼守轮次"):
             self.config_type[key] = {"max": MAX_ROUNDS}
+        self.config_type["整点前退本重进(分钟)"] = {
+            "min": 0,
+            "max": PRE_HOUR_RESET_LEAD_MINUTES_MAX,
+        }
         # 本任务不需要「随机游走 / 挂机模式 / 开局向前走」：驱离进本就原地不动放技能，
         # 探险/扼守 的走位是固定的录制序列（走完再挂机）。
         for key in ("随机游走", "挂机模式", "开局向前走"):
@@ -346,6 +365,11 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
         self._last_board_counts = None
         self._picked_column_index = None
         self._last_weight_logged = None
+        # 密函选择界面锁定下来的栏目权重顺序；运行中只扣数量不重排
+        self._weight_order_locked = None
+        self._last_weight_info_text = ""
+        # 整点前退本重进：已经触发过的小时键（YYYYMMDDHH），每小时只触发一次
+        self._pre_hour_reset_hour = None
 
     # ------------------------------------------------------------------
     # 主循环
@@ -367,6 +391,9 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
         self._last_board_counts = None
         self._picked_column_index = None
         self._last_weight_logged = None
+        self._weight_order_locked = None
+        self._last_weight_info_text = ""
+        self._pre_hour_reset_hour = None
         self._rotation_hour_handled = None
         self._last_rotation_signature = None
         self._last_rotation_error_at = 0
@@ -492,7 +519,8 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
 
         三种模式都会数轮次（驱离也数，信息栏「轮次计算」才看得到进度）；只有探险/扼守
         会在打到"配置轮次 / 这把的剩余上限"时返回 True 收工。时段优先级切换时也在这里
-        收工（打完当前这一波就回列表按新优先级重挑）。
+        收工（打完当前这一波就回列表按新优先级重挑）。临近整点且当前任务仍开放时，
+        提前返回 True 走「退本重进」重置每局轮次，延长无尽模式能打的时间。
         """
         prev_round = self.current_round
         self.get_round_info()
@@ -503,7 +531,15 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
             return False
         if self._leave_on_slot_switch:
             return True
-        return self.current_round >= self.rounds_this_mission()
+        if self.current_round >= self.rounds_this_mission():
+            return True
+        if self.should_pre_hour_reset():
+            self._pre_hour_reset_hour = self.current_hour_key()
+            left = self.pre_hour_reset_window_left()
+            self.log_info(f"临近整点（还剩约 {int(left or 0)} 秒）：退本重进重置本局轮次，"
+                          f"趁当前密函仍开放延长无尽模式")
+            return True
+        return False
 
     def rounds_this_mission(self):
         """这一局打多少轮：**配置轮次**，但不超过这一栏"还没打到上限"的剩余轮数。
@@ -613,10 +649,12 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
         """信息栏「轮次计算」那一栏：已打/轮次上限（持有数，读不到就显示 ?）。
 
         每从图1 挑一次任务（= 回到初始界面）都会重置成 0/上限，之后每打一轮往上加。
+        同时实时扣减当前栏的持有数刷新「栏目权重」显示（排序仍保持选择时锁定的）。
         """
         done = self._entry_rounds_done + max(0, self.current_round)
         cap = "?" if self._entry_letter_count is None else self._entry_letter_count
         self.info_set("轮次计算", f"{done}/{cap}")
+        self.refresh_live_column_weights()
 
     def entry_rounds_full(self):
         """这一栏累计已经打到（或超过）持有数上限了。"""
@@ -813,6 +851,10 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
                           f"{self._entry_letter_count} 轮，撤离回列表重新选择")
             self.leave_to_board()
             return True
+        if self.pre_hour_reset_window_left() is not None:
+            # 本小时已经在退本重进窗口里（无论是 98 轮打满还是临近整点触发），
+            # 重进后本小时不再重复退本
+            self._pre_hour_reset_hour = self.current_hour_key()
         cap = self._entry_letter_count
         tail = f"（这栏累计 {self._entry_rounds_done}/{cap}）" if cap is not None else ""
         self.log_info(f"本局已打 {played} 轮{tail}，撤离到结算界面重新开始")
@@ -1173,18 +1215,15 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
             self.log_info("保活后没能直接回到列表")
 
     def pick_drive_away(self):
-        """按栏目权重挑一栏、再按当前时段的模式优先级挑一个任务点进去，成功返回 True。
+        """按栏目权重挑栏、同一栏里再按模式优先级挑一个任务点进去，成功返回 True。
 
-        先按「权重模式」把三栏排个序（见 column_order_for_pick）：
-          * 动态权重（默认）：每次看列表时按三栏「持有数」（要开的密函数量）从多到少，
-            多的先打；
-          * 自定义权重：按配置「栏目权重」里的顺序，默认 角色>武器>魔之楔。
-        前 40 分钟直接按权重挑栏，同一栏里按模式优先级挑。
-        后 20 分钟（40-60 分）先只在有「扼守/探险」的栏里按权重挑（同一栏扼守优于探险），
-        这些栏都没有时才轮到「其他一切」（驱离等）。例如：角色 40 片只有扼守、武器 60 片
-        只有探险、魔之楔 100 片只有驱离 → 后 20 分钟打武器探险。
-        挑中之后这一把就按它的类型跑对应逻辑（驱离只放技能；探险 / 扼守 判图 + 走位）。
-        只挑「栏目选择」勾上的栏。
+        跨栏永远以栏目权重为准（动态权重：持有数多的先打；自定义权重：按「栏目权重」
+        顺序；两栏持有数一致时先按该栏能打的最高优先级模式 扼守>探险>驱离 排）。
+        不因为别的栏有扼守/探险就跳过持有数更多的驱离栏 —— 小时刷新不一定每次都刷出
+        能打的副本，魔之楔还剩几百张时就算只开驱离也要先把动态权重最高的栏打掉。
+        同一栏里同时开放多种可打委托时，按模式优先级（默认全天 扼守 > 探险 > 驱离；
+        实测驱离每轮加载多约 11 秒，排最后）挑。挑中之后这一把就按它的类型跑对应
+        逻辑（驱离只放技能；探险 / 扼守 判图 + 走位）。只挑「栏目选择」勾上的栏。
         """
         data = self.scan_letter_board(force=True)
         if not data["on_board"]:
@@ -1211,84 +1250,73 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
                     return target, name, mode_candidate
             return None, None, None
 
-        candidate_groups = []
-        if self.in_late_hour_window():
-            late_modes = tuple(mode for mode in priority if mode in LATE_HOUR_MODES)
-            if late_modes:
-                late_candidates = []
-                for position, index in enumerate(weight_order):
-                    target, name, mode = column_target(index, late_modes)
-                    if target is None:
-                        continue
-                    # 先按权重，再按 扼守>探险；两栏密函数一致时优先打扼守
-                    late_candidates.append((
-                        (-self.column_weight_value(index, counts),
-                         late_modes.index(mode), position),
-                        (index, target, name, mode),
-                    ))
-                late_candidates.sort(key=lambda item: item[0])
-                candidate_groups.append([item[1] for item in late_candidates])
-        fallback = []
-        for index in weight_order:
+        candidates = []
+        for position, index in enumerate(weight_order):
             target, name, mode = column_target(index, priority)
-            if target is not None:
-                fallback.append((index, target, name, mode))
-        candidate_groups.append(fallback)
-        for candidates in candidate_groups:
-            for index, target, name, mode in candidates:
-                column = COLUMN_NAMES[index]
-                count = counts[index]
-                if count is None:
-                    self.log_onetime_info(f"[{column}] 有「{name}」但持有数没认出来，跳过这一栏")
-                    continue
-                if count <= 0:
-                    # 空窗期每十来秒就会重新挑一次，这条要去重，否则把日志刷满
-                    self.log_onetime_info(f"[{column}] 持有数 {count}，没有密函可开")
-                    continue
-                self.log_info(f"[{column}] 持有数 {count}，有「{name}」，"
-                              f"这一栏打 {count} 轮（打完就撤离回列表）；"
-                              f"当前优先级 {self.format_priority(priority)}（{time_text}）")
-                # 点完就离开列表：缓存作废，避免下一圈还当成"在列表上"再点一次
-                self._board_cache = None
-                self._entered_mission = False
-                self._picked_drive_away = True
-                self._dungeon_mode = mode
-                self._picked_column_index = index
-                # 记下挑中时的时段：运行中时段切了就处理完当前一波回列表按新优先级重挑
-                self._picked_slot_key = slot_key
-                self._leave_on_slot_switch = False
-                # 每轮耗时从下一局重新起算（累计统计仍保留）：
-                # 驱离按「上一次结算 -> 这一次结算」算一把（含加载），第一把从挑中任务起算；
-                # 探险/扼守每局进本时（handle_mission_start）再重新起算。
-                self._round_clock = time.time() if mode == MODE_DRIVE else None
-                # 记下这一栏的密函数量：每打一轮消耗一张，持有数不够配置轮次时按持有数收工
-                self._entry_letter_count = count
-                # 探险/扼守：每进一把都从 0 开始数轮次、下一局要重新走位
-                self._walked_this_mission = False
-                # 这一栏的持有数就是上限：打满就撤离回列表（回到列表会重新读最新的持有数）
-                self._entry_rounds_done = 0
-                self._auto_rounds_off_confirmed = False
-                self._next_auto_rounds_check = 0
-                self._letter_exhausted_since = 0
-                self.current_round = 0
-                # 信息栏「当前轮次」也一起归零：不然撤离回列表后它还挂着上一栏的旧值，
-                # 要等下一波 get_round_info 才会更新。
-                self.info_set("当前轮次", 0)
-                self._round_counted = False
-                self._round_result_counted = False
-                self._leaving_mission = False
-                # 轮次计数归零之后再刷「轮次计算」（顺序反了会带上上一栏的旧轮次）
-                self.update_rounds_info()
-                self._next_refresh_check = None
-                self._click_detected(target, name="letter_board_task", after_sleep=0.5)
-                # 等界面真的切到图2 再回主循环：列表淡出/图2 淡入那一两秒里 OCR 还会认到列表，
-                # 不等的话下一圈会以为"还在列表上"又点一次。
-                self.wait_until(self.find_start_interface, time_out=5, raise_if_not_found=False)
-                # 图2 上先关「自动轮次」（开着会干扰轮次计算）；没确认到就交给主循环再查
-                self._auto_rounds_off_confirmed = self.ensure_auto_rounds_off()
-                if not self._auto_rounds_off_confirmed:
-                    self._next_auto_rounds_check = time.time() + 15
-                return True
+            if target is None:
+                continue
+            # 栏目权重优先；持有数一致（权重相同）时按模式 扼守>探险>驱离，再按栏序
+            candidates.append((
+                (-self.column_weight_value(index, counts),
+                 priority.index(mode), position),
+                (index, target, name, mode),
+            ))
+        candidates.sort(key=lambda item: item[0])
+        for _sort_key, (index, target, name, mode) in candidates:
+            column = COLUMN_NAMES[index]
+            count = counts[index]
+            if count is None:
+                self.log_onetime_info(f"[{column}] 有「{name}」但持有数没认出来，跳过这一栏")
+                continue
+            if count <= 0:
+                # 空窗期每十来秒就会重新挑一次，这条要去重，否则把日志刷满
+                self.log_onetime_info(f"[{column}] 持有数 {count}，没有密函可开")
+                continue
+            self.log_info(f"[{column}] 持有数 {count}，有「{name}」，"
+                          f"这一栏打 {count} 轮（打完就撤离回列表）；"
+                          f"当前优先级 {self.format_priority(priority)}（{time_text}）")
+            # 点完就离开列表：缓存作废，避免下一圈还当成"在列表上"再点一次
+            self._board_cache = None
+            self._entered_mission = False
+            self._picked_drive_away = True
+            self._dungeon_mode = mode
+            self._picked_column_index = index
+            # 记下挑中时的时段：自定义时段表跨边界时处理完当前一波回列表重挑
+            self._picked_slot_key = slot_key
+            self._leave_on_slot_switch = False
+            # 每轮耗时从下一局重新起算（累计统计仍保留）：
+            # 驱离按「上一次结算 -> 这一次结算」算一把（含加载），第一把从挑中任务起算；
+            # 探险/扼守每局进本时（handle_mission_start）再重新起算。
+            self._round_clock = time.time() if mode == MODE_DRIVE else None
+            # 记下这一栏的密函数量：每打一轮消耗一张，持有数不够配置轮次时按持有数收工
+            self._entry_letter_count = count
+            # 探险/扼守：每进一把都从 0 开始数轮次、下一局要重新走位
+            self._walked_this_mission = False
+            # 这一栏的持有数就是上限：打满就撤离回列表（回到列表会重新读最新的持有数）
+            self._entry_rounds_done = 0
+            self._auto_rounds_off_confirmed = False
+            self._next_auto_rounds_check = 0
+            self._letter_exhausted_since = 0
+            self._pre_hour_reset_hour = None
+            self.current_round = 0
+            # 信息栏「当前轮次」也一起归零：不然撤离回列表后它还挂着上一栏的旧值，
+            # 要等下一波 get_round_info 才会更新。
+            self.info_set("当前轮次", 0)
+            self._round_counted = False
+            self._round_result_counted = False
+            self._leaving_mission = False
+            # 轮次计数归零之后再刷「轮次计算」（顺序反了会带上上一栏的旧轮次）
+            self.update_rounds_info()
+            self._next_refresh_check = None
+            self._click_detected(target, name="letter_board_task", after_sleep=0.5)
+            # 等界面真的切到图2 再回主循环：列表淡出/图2 淡入那一两秒里 OCR 还会认到列表，
+            # 不等的话下一圈会以为"还在列表上"又点一次。
+            self.wait_until(self.find_start_interface, time_out=5, raise_if_not_found=False)
+            # 图2 上先关「自动轮次」（开着会干扰轮次计算）；没确认到就交给主循环再查
+            self._auto_rounds_off_confirmed = self.ensure_auto_rounds_off()
+            if not self._auto_rounds_off_confirmed:
+                self._next_auto_rounds_check = time.time() + 15
+            return True
         return False
 
     # ---- 图2 的「自动轮次」开关 ----
@@ -1434,21 +1462,60 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
         count = counts[index] if counts and index < len(counts) else None
         return count if isinstance(count, (int, float)) else -1
 
-    def log_column_weights(self, counts):
-        """栏目权重变了才打日志/刷信息栏（列表每圈都会重扫）。"""
-        order = self.weighted_columns(counts)
+    @staticmethod
+    def format_column_weights_text(order, counts):
         parts = []
         for index in order:
             count = counts[index] if counts and index < len(counts) else None
             parts.append(COLUMN_NAMES[index] if count is None
                          else "%s(%s)" % (COLUMN_NAMES[index], count))
-        text = ">".join(parts)
+        return ">".join(parts)
+
+    def log_column_weights(self, counts):
+        """在密函选择界面（列表）按权重重排栏目并刷新显示。
+
+        这里会把排序结果锁进 `_weight_order_locked`；运行中只实时扣减持有数并刷新
+        数字显示（refresh_live_column_weights），不按扣减后的数值重新排权重，避免
+        打完一把权重就反转、在两个栏之间来回退本切换。
+        """
+        order = self.weighted_columns(counts)
+        self._weight_order_locked = tuple(order)
+        text = self.format_column_weights_text(order, counts)
         mode = self.config.get("权重模式", WEIGHT_MODE_DYNAMIC)
         signature = (mode, text)
         if signature == self._last_weight_logged:
+            self._last_weight_info_text = text
             return
         self._last_weight_logged = signature
+        self._last_weight_info_text = text
         self.log_info("栏目权重（%s）-> %s" % (mode, text))
+        self.info_set("栏目权重", text)
+
+    def estimated_column_counts(self):
+        """实时扣减后的三栏剩余持有数：最近一次列表读到的值，当前栏减去已打轮次。
+
+        只用于实时显示/状态；权重排序只在密函选择界面用列表读数重排。
+        """
+        counts = list(self._last_board_counts) if self._last_board_counts else [None] * len(COLUMN_NAMES)
+        index = self._picked_column_index
+        if index is not None and 0 <= index < len(counts):
+            base = counts[index]
+            if base is None and self._entry_letter_count is not None:
+                base = int(self._entry_letter_count)
+            if isinstance(base, (int, float)):
+                done = max(0, int(self._entry_rounds_done or 0) + int(self.current_round or 0))
+                counts[index] = max(0, int(base) - done)
+        return counts
+
+    def refresh_live_column_weights(self):
+        """运行中实时扣减当前栏持有数并刷新「栏目权重」显示，顺序保持选择时锁定的。"""
+        order = self._weight_order_locked
+        if not order or not self._last_board_counts:
+            return
+        text = self.format_column_weights_text(order, self.estimated_column_counts())
+        if text == self._last_weight_info_text:
+            return
+        self._last_weight_info_text = text
         self.info_set("栏目权重", text)
 
     # ---- 外部密函轮换数据（dna-builder 公开接口，每小时整点更新） ----
@@ -1500,7 +1567,8 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
         只在正在打别的栏时触发（已经在打最高权重栏就不用动）；触发后走现有的
         _leave_on_slot_switch 流程，处理完当前这一波/这一局回列表按权重重新挑。
         进了探险/扼守就尽可能打完这一栏，不中途按整点撤离；等退本回列表再重新选。
-        持有数用上次在列表读到的值，不实时扣减计算。每份小时数据只判断一次。
+        权重用上次在密函选择界面读到的持有数（不按运行中实时扣减后的数值重新排权重，
+        避免来回切栏）。每份小时数据只判断一次。
         """
         rotation = self.get_mihan_rotation()
         if not rotation:
@@ -1553,10 +1621,48 @@ class AutoLetterOpenTask(DnaMenuNavigationMixin, DungeonActionMixin, AutoExpulsi
                 return time.localtime(real + offset), True
         return time.localtime(real), False
 
-    def in_late_hour_window(self):
-        """现在是不是小时内的后 20 分钟（40-60 分，扼守/探险优先那些栏）。"""
+    def pre_hour_reset_lead_minutes(self):
+        """「整点前退本重进(分钟)」配置值，限制在 0~30；0 表示关闭。"""
+        try:
+            lead = float(self.config.get("整点前退本重进(分钟)", PRE_HOUR_RESET_LEAD_MINUTES_DEFAULT))
+        except (TypeError, ValueError):
+            lead = PRE_HOUR_RESET_LEAD_MINUTES_DEFAULT
+        return max(0.0, min(float(PRE_HOUR_RESET_LEAD_MINUTES_MAX), lead))
+
+    def current_hour_key(self):
         tm, _ = self.schedule_clock()
-        return tm.tm_min >= LATE_HOUR_START_MINUTE
+        return time.strftime("%Y%m%d%H", tm)
+
+    def pre_hour_reset_window_left(self):
+        """在整点前 lead 分钟窗口内返回距整点的秒数，否则 None。"""
+        lead = self.pre_hour_reset_lead_minutes()
+        if lead <= 0:
+            return None
+        tm, _ = self.schedule_clock()
+        left = 3600 - (tm.tm_min * 60 + tm.tm_sec)
+        if left < PRE_HOUR_RESET_MIN_LEFT_SECONDS or left > lead * 60:
+            return None
+        return left
+
+    def should_pre_hour_reset(self):
+        """临近整点且正在打探险/扼守、当前密函本小时仍开放同模式：提前退本重进重置轮次。
+
+        只有本小时开放名单里还认得出同模式任务才做（用 dna-builder 轮换数据判断）——
+        否则「再次进行」会像 10:25/11:14 那样选不到密函、直接报「任务无法继续」。
+        """
+        if not self.is_walk_mode():
+            return False
+        if self.pre_hour_reset_window_left() is None:
+            return False
+        if self.current_hour_key() == self._pre_hour_reset_hour:
+            return False
+        if self._picked_column_index is None:
+            return False
+        rotation = self.get_mihan_rotation()
+        names = self.rotation_expected_names(rotation, self._picked_column_index) or ()
+        if not any(mission_mode(name) == self.current_task_mode() for name in names):
+            return False
+        return True
 
     def _sim_time_offset(self, sim_text, real):
         """模拟时钟 HH:MM 相对系统时钟的秒数偏移（同一个值只锚定一次，之后跟着走）。"""

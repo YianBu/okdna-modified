@@ -733,9 +733,9 @@ class TestLetterOpenDungeon(TaskTestCase):
     # ---- 时段优先级（整点循环，动态切换）----
 
     def test_default_priority_schedule_switches_by_minute(self):
-        """默认时段表：0-40 分 驱离>扼守>探险；40-60 分 扼守>探险>驱离（内置、不做界面配置）。"""
+        """默认模式优先级全天统一 扼守>探险>驱离（内置、不做界面配置，不再按时段切换）。"""
         from src.tasks.fullauto.AutoLetterOpenTask import DEFAULT_PRIORITY_SCHEDULE
-        self.assertEqual(DEFAULT_PRIORITY_SCHEDULE, '0-40 驱离>扼守>探险\n40-60 扼守>探险>驱离')
+        self.assertEqual(DEFAULT_PRIORITY_SCHEDULE, '0-60 扼守>探险>驱离')
         self.assertEqual(AutoLetterOpenTask.priority_schedule, DEFAULT_PRIORITY_SCHEDULE)
         self.assertEqual(AutoLetterOpenTask.simulated_time, '')
         self.assertNotIn('时段优先级', self.task.default_config, '时段优先级不做成界面配置')
@@ -743,7 +743,7 @@ class TestLetterOpenDungeon(TaskTestCase):
         self.task.simulated_time = '13:10'
         self.task._sim_clock_cache = None
         self.task._schedule_cache = None
-        self.assertEqual(self.task.current_priority(), ('驱离', '扼守', '探险'))
+        self.assertEqual(self.task.current_priority(), ('扼守', '探险', '驱离'))
         self.task.simulated_time = '13:45'
         self.task._sim_clock_cache = None
         self.assertEqual(self.task.current_priority(), ('扼守', '探险', '驱离'))
@@ -761,7 +761,7 @@ class TestLetterOpenDungeon(TaskTestCase):
                          '时段表为空/全坏时用兜底顺序')
 
     def test_pick_uses_late_hour_priority(self):
-        """13:45 时段（40-60 分）优先级是 扼守>探险>驱离：同一栏里都有时挑扼守。"""
+        """同一栏里 探险/扼守/驱离 都有时，全天优先级都是 扼守>探险>驱离。"""
         self.task.simulated_time = '13:45'
         ok, clicked = self.pick([
             box(216, 340, '角色'), box(560, 340, '武器'), box(891, 339, '魔之楔'),
@@ -774,14 +774,17 @@ class TestLetterOpenDungeon(TaskTestCase):
         self.assertEqual(clicked[0].name, '扼守')
 
     def test_slot_switch_requests_leave_to_board(self):
-        """从列表挑中时记下时段；运行中时段切了要标记收尾回列表，且只触发一次。"""
+        """自定义时段表跨边界时：从列表挑中后运行中切时段，驱离要标记收尾回列表。"""
+        self.task.priority_schedule = '0-30 扼守>探险>驱离\n30-60 驱离>探险>扼守'
+        self.task._schedule_cache = None
         self.task._leave_on_slot_switch = False
-        ok, _ = self.pick(BOARD_OCR)  # pick() 默认模拟 13:10
+        ok, _ = self.pick(BOARD_OCR)  # pick() 默认模拟 13:10（0-30 段）
         self.assertTrue(ok)
+        self.assertEqual(self.task._dungeon_mode, MODE_DRIVE)
         self.assertFalse(self.task.check_slot_change(), '同一时段内不该触发切换')
         self.task.simulated_time = '13:45'
         self.task._sim_clock_cache = None
-        self.assertTrue(self.task.check_slot_change(), '跨过 40 分边界要触发切换')
+        self.assertTrue(self.task.check_slot_change(), '跨过 30 分边界要触发切换')
         self.assertTrue(self.task._leave_on_slot_switch)
         self.assertFalse(self.task.check_slot_change(), '同一新时段只触发一次')
 
