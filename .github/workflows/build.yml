@@ -62,6 +62,10 @@ jobs:
           Get-ChildItem -Path ".\tests\*test*.py" | ForEach-Object {
               Write-Host "Running tests in $($_.FullName)"
               python -m unittest $_.FullName
+              if ($LASTEXITCODE -ne 0) {
+                  Write-Error "Tests failed in $($_.FullName)"
+                  exit 1
+              }
           }
 
       - name: Build with PyAppify Action

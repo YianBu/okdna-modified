@@ -203,7 +203,12 @@ class TestDarkTask(TaskTestCase):
         self.assertTrue(cfg['定期分解'])
         self.assertEqual(cfg['分解间隔'], 20)
         self.assertNotIn('随机游走', cfg)
-        self.assertNotIn('挂机模式', cfg)
+        # 驱离模式进本移动仍用「挂机模式 / 开局向前走」，这两项保留
+        self.assertIn('挂机模式', cfg)
+        self.assertEqual(cfg['挂机模式'], '原地不动')
+        self.assertEqual(self.task.config_type['挂机模式']['options'],
+                         ['原地不动', '开局向前走', '自动前进到开战'])
+        self.assertEqual(cfg['开局向前走'], 0.0)
 
     # ---- 轮次统计 ----
 

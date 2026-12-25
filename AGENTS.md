@@ -54,8 +54,11 @@
 ## 测试
 
 - **不必**跑测试：用户明确说过「这些测试没有跑的必要」。CI 在打 tag 之后会逐个执行
-  `tests/test_*.py` 兜底。需要本地自查时命令是 `python -m unittest tests/test_ui_labels.py`、
-  `tests/test_theatre_task.py`、`tests/test_heavy_attack.py`。本地自查多个测试文件要**逐个跑**：
+  `tests/test_*.py` 兜底；`build.yml` 的「Run tests」已逐项检查 `$LASTEXITCODE`，任何一个
+  测试失败都会终止、不打包也不发 Release（2026-12-25 修复了此前被吞掉的 4 个失败用例）。
+  需要本地自查时命令是 `python -m unittest tests/test_ui_labels.py`、
+  `tests/test_theatre_task.py`、`tests/test_heavy_attack.py`（`ok` 没装进环境时先设
+  `PYTHONPATH=<仓库>\vendor`）。本地自查多个测试文件要**逐个跑**：
   一起跑会因共享 ok 运行时互相踩而误报。
 
 ## 看图片（直接看，看不清再 OCR）

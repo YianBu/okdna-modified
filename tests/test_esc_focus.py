@@ -131,7 +131,9 @@ class TestEscFocus(TaskTestCase):
 
         self.task.wait_until = fake_wait
         self.assertFalse(self.task.leave_mission_once())
-        self.assertEqual(calls, ["esc", "click", "esc"])
+        # 局内菜单只做页面级焦点模拟、不点画面中心（菜单已开时中心点击可能把菜单关掉），
+        # 所以第一次 ESC 没开出来时不会再点一下画面。
+        self.assertEqual(calls, ["esc", "esc"])
 
     def test_press_esc_until_can_disable_click_on_ui_screens(self):
         state = {"open": False, "waits": 0}

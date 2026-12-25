@@ -65,11 +65,16 @@ class TestCleanupTask(TaskTestCase):
                 'cleanup_auto_select': 'auto_dialog',
                 'cleanup_auto_confirm': 'selected',
                 'cleanup_dismantle': 'confirm_dialog',
-                'cleanup_dismantle_confirm': 'bag',
+                'cleanup_dismantle_confirm': 'reform',
                 'cleanup_temp_bag': 'temp',
                 'cleanup_temp_close': 'bag',
             }.get(name, state['name'])
 
+        def press_esc(*args, **kwargs):
+            # 仓库/装备改造页按 ESC 退回背包页；背包页再按 ESC 退到活动页
+            state['name'] = 'activity' if state['name'] == 'bag' else 'bag'
+
+        task.config = {'执行方式': '完整流程'}
         task.click_ui_coord = click
         task.click_box_random = lambda *a, **k: None
         task.wait_until = lambda cond, *a, **k: cond()
@@ -89,12 +94,23 @@ class TestCleanupTask(TaskTestCase):
         task.go_to_activity_page = lambda *a, **k: (state.__setitem__('name', 'activity') or True)
         task.release_pointer_lock = lambda *a, **k: None
         task.release_modifiers = lambda *a, **k: None
-        task.send_key = lambda *a, **k: state.__setitem__('name', 'activity')
+        task.send_key = press_esc
         task.handle_unknown_screen = lambda *a, **k: None
+        # 本用例只验点击顺序：切页签 / 换装 / 存仓库 / OCR 找按钮都打桩跳过，
+        # 别在单测里去跑真实 OCR 和网格扫描。
+        task.switch_bag_tab = lambda *a, **k: True
+        task.switch_warehouse_tab = lambda *a, **k: True
+        task.auto_equip_upgrades = lambda *a, **k: None
+        task.move_kept_equipment_to_warehouse = lambda *a, **k: True
+        task.find_reform_tab = lambda: None
+        task.find_dismantle_confirm_button = lambda: None
+        task.find_temp_bag_take_all = lambda: None
 
         self.assertTrue(task.perform_equipment_cleanup('测试'))
         self.assertEqual(clicks, [
             'cleanup_bag', 'cleanup_warehouse', 'cleanup_reform_tab',
+            'cleanup_auto_select', 'cleanup_auto_confirm',
+            'cleanup_dismantle', 'cleanup_dismantle_confirm',
             'cleanup_auto_select', 'cleanup_auto_confirm',
             'cleanup_dismantle', 'cleanup_dismantle_confirm',
             'cleanup_temp_bag', 'cleanup_temp_close',

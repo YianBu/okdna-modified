@@ -256,6 +256,8 @@ class TestLetterOpenDungeon(TaskTestCase):
         clicked = []
         self.task._click_detected = lambda target, **kw: clicked.append(target)
         self.task.wait_until = lambda *a, **k: True
+        # 选完任务后会顺带关「自动轮次」开关；这里只验挑选逻辑，别真去点画面
+        self.task.ensure_auto_rounds_off = lambda *a, **k: True
         self.assertTrue(self.task.pick_drive_away())
         self.assertEqual(self.task._dungeon_mode, MODE_EXPLORATION)
         self.assertEqual(clicked[0].y, 559, '第 1 栏持有数 0，应跳到第 2 栏')
