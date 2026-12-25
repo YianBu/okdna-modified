@@ -67,8 +67,10 @@ class DnaMenuNavigationMixin:
             return False
         self._last_world_esc = now
         self.log_info("大世界：按 ESC 打开主菜单")
-        self.release_pointer_lock()
-        self.release_modifiers()
-        self.send_key("esc")
+        # 幽灵模式把窗口移到屏幕外、浏览器不在前台，Chromium 会把 Esc 吞掉，
+        # 菜单开不出来。这里和退本/密函回列表一样走统一的 press_esc_until：
+        # 先做页面焦点模拟，第一次 Esc 没反应就点一下画面取键盘焦点再重试。
+        opened = self.press_esc_until(lambda: self.scan_main_menu()[0],
+                                      time_out=6, click_fallback=True, confirm_time=3)
         self.sleep(1.2)
-        return True
+        return opened
