@@ -360,8 +360,10 @@ class CommissionsTask(BaseDNATask):
     def open_in_mission_menu(self, time_out=20, raise_if_not_found=False):
         if self.find_esc_menu():
             return True
-        # 只做页面级焦点模拟，不点画面中心：菜单已经打开时，中心点击可能把菜单关掉。
-        self.ensure_game_foreground()
+        # 幽灵模式把窗口移到屏幕外、浏览器不在前台时，光做页面焦点模拟还不够：
+        # 局内靠画布/指针锁定接收键盘，得先点一下画面重新抓住键盘焦点，Esc 才能送进游戏。
+        # 这里刚确认过 find_esc_menu() 为假（菜单还没开），点画面中心只是普攻，不会关菜单。
+        self.click_game_to_focus(force=True)
         found = self.press_esc_until(self.find_esc_menu, time_out=time_out,
                                      confirm_time=4, click_fallback=False)
         if not found:
