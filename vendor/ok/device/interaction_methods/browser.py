@@ -130,7 +130,7 @@ class BrowserInteraction(BaseInteraction):
                     time.sleep(0.1)
                     continue
                 hwnd = getattr(self.capture, 'hwnd', 0)
-                if hwnd:
+                if hwnd and not getattr(self.capture, 'is_child_session', False):
                     is_foreground = win32gui.GetForegroundWindow() == hwnd
                     if was_foreground is False and is_foreground:
                         if self._was_pointer_locked:

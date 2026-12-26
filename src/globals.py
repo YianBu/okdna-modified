@@ -120,6 +120,9 @@ class BrowserResolutionLock:
         capture = getattr(device_manager, "capture_method", None)
         if not isinstance(capture, BrowserCaptureMethod):
             return
+        if getattr(capture, "is_child_session", False):
+            # 子会话里的浏览器窗口属于另一个会话，宿主机不能直接改它的窗口
+            return
         # 不在后台线程里碰 Playwright 的对象（page.is_closed 不是线程安全的）；
         # hwnd 和 WGC 存在就说明浏览器窗口已经起来了。
         if not capture.hwnd or not getattr(capture, "wgc_capture", None):

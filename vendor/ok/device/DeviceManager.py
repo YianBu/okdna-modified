@@ -62,6 +62,7 @@ class DeviceManager:
         self.windows_capture_config = app_config.get('windows')
         self.adb_capture_config = app_config.get('adb')
         self.browser_config = app_config.get('browser')
+        self.child_session_config = app_config.get('child_session')
         self.debug = app_config.get('debug')
         self.interaction = None
         self.device_dict = {}
@@ -681,11 +682,24 @@ class DeviceManager:
             preferred['connected'] = self.capture_method is not None and self.capture_method.connected()
         elif preferred['device'] == 'browser':
             try:
-                if not isinstance(self.capture_method, BrowserCaptureMethod):
-                    if self.capture_method is not None:
-                        self.capture_method.close()
-                    self.capture_method = BrowserCaptureMethod(
-                        self.browser_config, self.exit_event, global_config=self.global_config)
+                from ok.child_session import runtime as child_session_runtime
+                use_child = bool(self.child_session_config) and child_session_runtime.is_ready()
+                if use_child:
+                    from ok.child_session.browser_capture import ChildSessionBrowserCaptureMethod
+                    if not isinstance(self.capture_method, ChildSessionBrowserCaptureMethod):
+                        if self.capture_method is not None:
+                            self.capture_method.close()
+                        self.capture_method = ChildSessionBrowserCaptureMethod(
+                            self.browser_config, self.exit_event, global_config=self.global_config,
+                            client=child_session_runtime.client())
+                else:
+                    from ok.device.capture_methods.browser import BrowserCaptureMethod as _BrowserCapture
+                    if not isinstance(self.capture_method, _BrowserCapture) or getattr(
+                            self.capture_method, 'is_child_session', False):
+                        if self.capture_method is not None:
+                            self.capture_method.close()
+                        self.capture_method = _BrowserCapture(
+                            self.browser_config, self.exit_event, global_config=self.global_config)
                 self.hwnd_window = self.capture_method.window_adapter
                 if not isinstance(self.interaction, BrowserInteraction):
                     self.interaction = BrowserInteraction(self.capture_method)

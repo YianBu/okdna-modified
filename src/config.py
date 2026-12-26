@@ -153,6 +153,12 @@ config = {
         # 屏幕外窗口，此时保持关闭即可。
         "ghost_mode": False,
     },
+    # 子会话：在独立的 Windows 子会话里运行云游戏浏览器（见「子会话」页）。
+    # 在页面里启动并连上子会话后，云游戏会自动改在子会话里运行。
+    "child_session": {
+        "resolution": (1920, 1080),  # 子会话桌面分辨率
+        "nick": "云游戏（子会话）",
+    },
     "start_timeout": 120,  # default 60
     "window_size": {  # ok-script窗口大小
         "width": 1200,
@@ -234,6 +240,7 @@ config = {
     "custom_tabs": [
         ["src.gui.TaskPages", "TaskSettingsPage"],
         ["src.gui.TaskPages", "TestTasksPage"],
+        ["ok.ui.qt.child_session.child_session_page", "ChildSessionPage"],
     ],
     "onetime_tasks": [  # tasks to execute
         # 全自动（日常）

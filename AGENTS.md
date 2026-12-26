@@ -517,3 +517,40 @@
   `assets/images/19_open_world_ui.png`；实测大世界 0.98、局内 HUD 0.003、菜单页
   最高 0.58，阈值 0.7）。不要用底部 UID 判：涉及玩家隐私，截图/模板里出现名字和
   UID 时要先打码。
+
+### 子会话（Child Session，云游戏在 Windows 子会话里运行）
+
+- **入口**：侧栏「子会话」页（`vendor/ok/ui/qt/child_session/child_session_page.py`，
+  `custom_tabs` 注册；配置 `src/config.py` 的 `child_session: {resolution: (1920,1080)}`）。
+  页面状态：启用 Windows 子会话（需管理员一次）、启动/停止、内嵌 RDP 画面、仅观看开关、
+  登录密码（Credential Manager + DPAPI 兜底文件）、代理以管理员运行、子会话内关闭的开机启动程序。
+- **架构（移植 ok-script 的 child_session，改成云游戏）**：宿主 ok-dna 留在主会话；
+  `vendor/ok/child_session/agent.py`（+`agent_server.py`）由 `launcher.launch_agent_in_session`
+  作为管理员/普通权限直接拉进子会话（SYSTEM 计划任务或宿主 UAC helper），
+  在子会话里用 `start_browser` 启动 Edge/Chrome（`--remote-debugging-port=0`，独立 profile
+  `cache/child_session_browser`，`DevToolsActivePort` 文件回传端口）；宿主 Playwright 用
+  `connect_over_cdp` 连上去，输入仍走原来的 `BrowserInteraction`（CDP）；画面由子会话里的
+  代理用 WGC 抓浏览器窗口并按 `Chrome_RenderWidgetHostHWND`（页面视口）裁剪后经 localhost TCP
+  传给宿主（`ChildSessionBrowserCaptureMethod(BrowserCaptureMethod)`，`is_child_session=True`）。
+- **切换**：页面状态轮询到代理可用后 `runtime.set_ready(True)` 并触发
+  `DeviceManager.start()`；`DeviceManager.do_start` 的 browser 分支在 `runtime.is_ready()` 时
+  创建 `ChildSessionBrowserCaptureMethod`，否则回到本机 `BrowserCaptureMethod`；页面停止/断开
+  轮询会把 ready 置回 False 并切回本机。任务运行中不切换（`current_task` 非空时跳过）。
+- **只在子会话代理里能做/不能做的事**：代理必须 **per-monitor DPI aware**（agent.py 启动时设），
+  否则 win32 坐标是 0.8× 逻辑像素、和 WGC 物理帧对不上；`fit_viewport` 把浏览器窗口调到
+  页面视口正好 = 配置分辨率（不要用 CDP `set_viewport_size` 做 emulation，overlay 改不了
+  窗口大小，之前的做法会让视口和被抓帧尺寸不一致）；宿主不能对子会话里的 hwnd 调 Win32：
+  `src/globals.py` 的 `BrowserResolutionLock` 和 `BrowserInteraction._watch_modifiers` 的前台
+  检测都对 `is_child_session` 跳过（`hwnd` 恒 0）。`ghost_mode` 在子会话模式下不生效。
+- **RDP 画面**：`rdp_view.py` 用 comtypes 把 `MsRdpClient9NotSafeForScripting` 放进 AtlAxWin
+  子窗口，`ConnectToChildSession=True`；`AspectView` 保 16:9。RDP 连接在页面对象存活期间保持
+  （切换页面只隐藏不销毁）；代理就绪后默认「仅观看」禁止宿主键鼠进子会话，需要手动操作云游戏
+  （如首次登录）先关掉仅观看。
+- **日志**：宿主 `logs/ok-script.log`；代理写到 `logs/child_session_agent.log`；启动引导
+  `%LOCALAPPDATA%\ok-dna\child_session\agent-boot.log`；凭据目标
+  `ok-dna/child-session/localhost`；状态文件在 `%LOCALAPPDATA%\ok-dna\child_session\<key>.*.json`。
+- **验证状态与后续**：本机做过「同会话 + `--any-session`」端到端验证：代理拉起 Edge →
+  CDP 连接 → `fit_viewport` 视口 800×600 → WGC 抓帧 800×600 颜色正确 → `close_browser` 收尾；
+  真正的 RDP 子会话（需要账户密码/CredSSP 登录）尚未在本机实跑，首次接入后按实机日志继续调。
+  后续优化方向：子会话里云游戏页面的 mouseleave/pointer-lock 门控（宿主鼠标不在子会话时
+  兜底派发 focus/mouseenter 或保持 pointer lock）、视口/屏幕 DPI 变化、帧率优化。
