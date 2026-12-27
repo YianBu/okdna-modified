@@ -154,9 +154,9 @@ class TestDarkTask(TaskTestCase):
             'activity_dream_select', 'activity_commission_entry',
             'activity_commission_entry_icon',
         ])
-        self.assertEqual(clicks[0][1], (345, 486))
+        self.assertEqual(clicks[0][1], (345, 458), '点「委托」图标中部，点文字不触发跳转')
         self.assertEqual(clicks[1][1], (167, 150))
-        self.assertEqual(clicks[3][1], (345, 447))
+        self.assertEqual(clicks[3][1], (345, 458), '图标重试与兜底同样点图标中部')
 
     # ---- 选模式 -> 点开始挑战 ----
 
