@@ -89,24 +89,42 @@ def class_patterns_from_json(patterns):
     return result or None
 
 
-def send_message(sock: socket.socket, message: dict, payload: bytes = None) -> None:
-    if payload:
-        message = dict(message, len=len(payload))
+def send_message(sock: socket.socket, message: dict, payload=None) -> None:
+    """Send one JSON line and, when given, its binary payload.
+
+    ``payload`` may be a ``bytes``/``bytearray`` or a contiguous buffer such as a numpy
+    frame; the header line and the payload are sent separately so a multi-megabyte
+    frame is not copied again just to join it with the header.
+    """
+    view = memoryview(payload).cast('B') if payload is not None else None
+    length = view.nbytes if view is not None else 0
+    if length:
+        message = dict(message, len=length)
     data = json.dumps(message, ensure_ascii=False).encode('utf-8') + b'\n'
-    sock.sendall(data + payload if payload else data)
+    sock.sendall(data)
+    if length:
+        sock.sendall(view)
 
 
 def read_message(reader):
-    """Read one reply from a binary file object; returns ``(message, payload)``."""
+    """Read one reply from a binary file object; returns ``(message, payload)``.
+
+    The payload comes back as a ``bytearray`` filled in place (``reader.readinto``), so
+    a large frame is not reallocated chunk by chunk.
+    """
     line = reader.readline()
     if not line:
         raise ConnectionError('agent closed the connection')
     message = json.loads(line)
     length = int(message.get('len') or 0)
-    payload = b''
-    while len(payload) < length:
-        chunk = reader.read(length - len(payload))
-        if not chunk:
+    if length <= 0:
+        return message, b''
+    payload = bytearray(length)
+    view = memoryview(payload)
+    got = 0
+    while got < length:
+        count = reader.readinto(view[got:])
+        if not count:
             raise ConnectionError('agent closed the connection during a payload')
-        payload += chunk
+        got += count
     return message, payload

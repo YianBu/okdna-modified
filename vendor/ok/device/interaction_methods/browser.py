@@ -10,6 +10,13 @@ from ok.util.logger import Logger
 
 logger = Logger.get_logger(__name__)
 
+# In the child session the game page lives in another Windows session: the host cannot
+# see its OS focus, and the real cursor is not on the page. Check the page-side guard
+# (focus, pointer lock, stray mouseleave) this often: while a task is running, and
+# rarely while idle (just to switch the guard off when the task ends).
+CHILD_GUARD_INTERVAL = 0.5
+CHILD_IDLE_GUARD_INTERVAL = 2.0
+
 class BrowserInteraction(BaseInteraction):
     def __init__(self, capture):
         super().__init__(capture)
@@ -119,6 +126,7 @@ class BrowserInteraction(BaseInteraction):
         """
         previous = {}
         was_foreground = None
+        last_child_guard = 0.0
         while not self._modifier_stop.is_set():
             try:
                 exit_event = getattr(self.capture, 'exit_event', None)
@@ -130,7 +138,16 @@ class BrowserInteraction(BaseInteraction):
                     time.sleep(0.1)
                     continue
                 hwnd = getattr(self.capture, 'hwnd', 0)
-                if hwnd and not getattr(self.capture, 'is_child_session', False):
+                if getattr(self.capture, 'is_child_session', False):
+                    # The browser runs in the child session: host Win32 foreground state
+                    # says nothing about it and the host mouse is not on the page. Let
+                    # the page-side guard report/repair focus and pointer lock instead.
+                    now = time.monotonic()
+                    interval = CHILD_GUARD_INTERVAL if self._child_has_task() else CHILD_IDLE_GUARD_INTERVAL
+                    if now - last_child_guard >= interval:
+                        last_child_guard = now
+                        self._child_session_guard_tick()
+                elif hwnd:
                     is_foreground = win32gui.GetForegroundWindow() == hwnd
                     if was_foreground is False and is_foreground:
                         if self._was_pointer_locked:
@@ -202,6 +219,74 @@ class BrowserInteraction(BaseInteraction):
 
         return bool(self._run_action(_act()))
 
+    @staticmethod
+    def _child_has_task():
+        try:
+            from ok import og
+            return og.executor is not None and og.executor.current_task is not None
+        except Exception:
+            return False
+
+    def _child_session_guard_tick(self):
+        """Page-level fallback for the child session.
+
+        While a task runs, keep the page focused, re-lock pointer lock that Chromium
+        dropped on its own (window blur/minimize) and let the page guard restore the
+        mouse-inside state after stray leave events. Nothing is done when no task is
+        running, so manual use of the session is untouched.
+        """
+        capture = self.capture
+        if getattr(capture, 'page', None) is None:
+            return
+        has_task = self._child_has_task()
+
+        async def _act():
+            from ok.child_session import page_guard
+            page = capture.page
+            if page is None:
+                return
+            try:
+                if page.is_closed():
+                    return
+            except Exception:
+                return
+            try:
+                info = await asyncio.wait_for(page.evaluate(page_guard.INFO_JS, has_task), timeout=1.5)
+            except Exception as e:
+                logger.debug(f'Child session guard query failed: {e}')
+                return
+            if info is None:
+                # The page was reloaded or navigated after attach: install again.
+                try:
+                    if not await asyncio.wait_for(page.evaluate(page_guard.INSTALL_JS), timeout=1.5):
+                        return
+                    info = await asyncio.wait_for(page.evaluate(page_guard.INFO_JS, has_task), timeout=1.5)
+                except Exception as e:
+                    logger.debug(f'Child session guard install failed: {e}')
+                    return
+            if not has_task or not info:
+                return
+            if info.get('involuntaryUnlockAt'):
+                logger.debug('Child session: pointer lock dropped by the browser, reacquiring')
+                try:
+                    await asyncio.wait_for(page.evaluate(page_guard.CLEAR_INVOLUNTARY_JS), timeout=1.5)
+                except Exception:
+                    pass
+                try:
+                    await asyncio.wait_for(self._reacquire_pointer_lock_async(), timeout=3)
+                except Exception as e:
+                    logger.debug(f'Child session pointer lock reacquire failed: {e}')
+            if not info.get('hasFocus'):
+                enable_focus = getattr(capture, '_enable_page_focus', None)
+                if callable(enable_focus):
+                    logger.debug('Child session: page lost focus, restoring focus emulation')
+                    try:
+                        await asyncio.wait_for(enable_focus(), timeout=2)
+                    except Exception as e:
+                        logger.debug(f'Child session focus restore failed: {e}')
+
+        self._run_action(_act())
+
     def reacquire_pointer_lock(self):
         """Re-lock the mouse when the user brings the cloud game back.
 
@@ -216,39 +301,38 @@ class BrowserInteraction(BaseInteraction):
                 return
         except Exception:
             pass
+        self._run_action(self._reacquire_pointer_lock_async())
 
-        async def _act():
-            page = self.capture.page
-            try:
-                if await page.evaluate("() => !!document.pointerLockElement"):
-                    return
-                cdp = getattr(self.capture, '_focus_cdp', None)
-                if cdp is None or getattr(self.capture, '_focus_cdp_page', None) is not page:
-                    cdp = await page.context.new_cdp_session(page)
-                    self.capture._focus_cdp = cdp
-                    self.capture._focus_cdp_page = page
-                await cdp.send('Runtime.evaluate', {
-                    'expression': (
-                        "(() => {"
-                        "  const el = document.querySelector('canvas, video');"
-                        "  if (!el) return false;"
-                        "  const p = el.requestPointerLock();"
-                        "  if (p && p.catch) p.catch(() => {});"
-                        "  return true;"
-                        "})()"
-                    ),
-                    'userGesture': True,
-                    'awaitPromise': False,
-                })
-                await asyncio.sleep(0.15)
-                if await page.evaluate("() => !!document.pointerLockElement"):
-                    return
-                size = await page.evaluate("() => [window.innerWidth, window.innerHeight]")
-                await page.mouse.click(int(size[0] / 2), int(size[1] / 2))
-            except Exception as e:
-                logger.debug(f'Browser reacquire pointer lock failed: {e}')
-
-        self._run_action(_act())
+    async def _reacquire_pointer_lock_async(self):
+        page = self.capture.page
+        try:
+            if await page.evaluate("() => !!document.pointerLockElement"):
+                return
+            cdp = getattr(self.capture, '_focus_cdp', None)
+            if cdp is None or getattr(self.capture, '_focus_cdp_page', None) is not page:
+                cdp = await page.context.new_cdp_session(page)
+                self.capture._focus_cdp = cdp
+                self.capture._focus_cdp_page = page
+            await cdp.send('Runtime.evaluate', {
+                'expression': (
+                    "(() => {"
+                    "  const el = document.querySelector('canvas, video');"
+                    "  if (!el) return false;"
+                    "  const p = el.requestPointerLock();"
+                    "  if (p && p.catch) p.catch(() => {});"
+                    "  return true;"
+                    "})()"
+                ),
+                'userGesture': True,
+                'awaitPromise': False,
+            })
+            await asyncio.sleep(0.15)
+            if await page.evaluate("() => !!document.pointerLockElement"):
+                return
+            size = await page.evaluate("() => [window.innerWidth, window.innerHeight]")
+            await page.mouse.click(int(size[0] / 2), int(size[1] / 2))
+        except Exception as e:
+            logger.debug(f'Browser reacquire pointer lock failed: {e}')
 
     def recently_pointer_locked(self, seconds=60):
         """Whether the page had real pointer lock within the last N seconds."""

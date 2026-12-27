@@ -30,7 +30,7 @@ class ImportTask(DungeonFlowMixin, DNAOneTimeTask, CommissionsTask, BaseCombatTa
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.icon = FluentIcon.FLAG
+        self.icon = "icons/tasks/import.svg"
         self.name = "使用外部移动逻辑自动打本"
         self.description = "全自动"
         self.group_name = "测试"

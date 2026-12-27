@@ -12,7 +12,7 @@ import time
 
 import shiboken6
 from PySide6.QtCore import QEvent, QRect, QTimer, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from ok.child_session import credentials, host, launcher, runtime, win_api
 from ok.ui.qt.child_session.rdp_view import RdpView
@@ -56,7 +56,8 @@ class ChildSessionPage(QWidget):
     name = '子会话'
     icon = 'monitor'
     add_after_default_tabs = True
-    section = 'game'
+    add_after_log = True
+    section = 'run'
 
     status_ready = Signal(dict)
     _launch_failure_ready = Signal(int, str)
@@ -81,7 +82,11 @@ class ChildSessionPage(QWidget):
         self._error_toast = None
         self._agent_launch_error = None
         self._refreshing = False
+        self._auto_start_attempted = False
         self._agent_ready = False
+        self._agent_lost_count = 0
+        self._last_agent_relaunch = 0.0
+        self._auto_reconnect_attempts = 0
         self._disposed = False
         self._status = {}
         self._startup_guard = None
@@ -146,6 +151,10 @@ class ChildSessionPage(QWidget):
         self.elevate_switch.toggled.connect(lambda on: self._set_setting('elevate', on))
         self.settings_group.add_row(SettingRow(
             '代理以管理员运行', '游戏需要管理员权限时勾选；在子会话里启动不需要再点 UAC。', self.elevate_switch))
+        self.auto_start_switch = Switch(bool(self.settings.get('auto_start', True)), self)
+        self.auto_start_switch.toggled.connect(lambda on: self._set_setting('auto_start', on))
+        self.settings_group.add_row(SettingRow(
+            '启动时自动连接', '程序启动时自动登录并启动子会话，不用再手动点「启动」。', self.auto_start_switch))
         self.close_apps_edit = QLineEdit(', '.join(self.settings.get('close_apps') or []), self)
         self.close_apps_edit.editingFinished.connect(self._save_close_apps)
         self.settings_group.add_row(SettingRow(
@@ -164,6 +173,46 @@ class ChildSessionPage(QWidget):
         except Exception as e:
             logger.error('could not write the child session agent config', e)
         self.refresh()
+        # 程序启动后默认自动连接/启动子会话，不用再手动点「启动」。
+        QTimer.singleShot(2000, self._auto_start_if_enabled)
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._sign_out_on_close)
+
+    def _auto_start_if_enabled(self):
+        if self._disposed or self._auto_start_attempted:
+            return
+        if not self.settings.get('auto_start', True):
+            return
+        try:
+            if self.view.is_connected or self._starting:
+                return
+            if not win_api.is_enabled():
+                logger.info('child session auto start skipped: Windows child session is not enabled')
+                return
+            self._auto_start_attempted = True
+            logger.info('child session auto start')
+            self.start_session()
+        except Exception as e:
+            logger.warning('child session auto start failed', e)
+
+    def _sign_out_on_close(self):
+        """关闭 ok-dna（含托盘退出）时一并注销子会话，停掉里面的云游戏浏览器。"""
+        if self._disposed or getattr(self, '_signing_out', False):
+            return
+        self._signing_out = True
+        try:
+            if not win_api.is_enabled():
+                return
+            session = win_api.child_session_id()
+            agent_alive = runtime.client().try_call('ping') is not None
+            if session is None and not agent_alive:
+                return
+            if host.sign_out_child_session(runtime.client()):
+                logger.info('child session signed out on app close')
+            runtime.set_ready(False)
+        except Exception as e:
+            logger.warning(f'child session sign out on close failed: {e}')
 
     # --- settings -------------------------------------------------------------
 
@@ -242,6 +291,21 @@ class ChildSessionPage(QWidget):
         self._status = status
         info = status.get('agent')
         session = status.get('session')
+        if info:
+            self._agent_lost_count = 0
+        elif self.view.is_connected and self._logged_in and not self._stopping and not self._disposed:
+            # 子会话还连着、任务可能正在跑，代理却不响应了（异常退出/被结束）：
+            # 隔几次轮询确认后自动把代理重新拉进子会话，不用人工重新点「启动」。
+            self._agent_lost_count += 1
+            now = time.monotonic()
+            if self._agent_lost_count >= 3 and now - self._last_agent_relaunch >= 15:
+                logger.warning('child session agent stopped responding; relaunching it')
+                self._last_agent_relaunch = now
+                self._launch_generation += 1
+                self._agent_responded = False
+                self._launcher_generation = None
+                self._agent_launch_error = None
+                self._start_agent_launcher()
         self._agent_ready = bool(info) and (info.get('elevated') or not self.settings.get('elevate', True))
         self._set_runtime_ready(bool(info))
         self._apply_view_only()
@@ -536,8 +600,31 @@ class ChildSessionPage(QWidget):
             return
         self._starting = False
         self._logged_in = True
+        self._auto_reconnect_attempts = 0
+        self._agent_lost_count = 0
         self._start_agent_launcher()
         self.refresh()
+
+    def _schedule_auto_reconnect(self):
+        """子会话画面在已登录运行中意外断开（RDP 服务重启、会话被踢）时自动重连。"""
+        if self._auto_reconnect_attempts >= 5:
+            logger.warning('child session viewer repeatedly disconnected; giving up auto reconnect')
+            return
+        self._auto_reconnect_attempts += 1
+        delay = min(3000 * self._auto_reconnect_attempts, 15000)
+        logger.info(f'child session viewer dropped; reconnecting in {delay / 1000:g}s '
+                    f'(attempt {self._auto_reconnect_attempts})')
+        QTimer.singleShot(delay, self._auto_reconnect_if_needed)
+
+    def _auto_reconnect_if_needed(self):
+        if self._disposed or self._stopping or getattr(self, '_signing_out', False):
+            return
+        if self.view.is_connected or self._starting or self._asking_password:
+            return
+        if not win_api.is_enabled():
+            return
+        logger.info('child session viewer auto reconnect')
+        self.start_session()
 
     def _on_logon_error(self, code):
         logger.warning(f'child session logon error {code}')
@@ -566,6 +653,9 @@ class ChildSessionPage(QWidget):
         runtime.set_ready(False)
         self._restart_device()
         self.refresh()
+        if (was_logged_in and not self._disposed
+                and not getattr(self, '_signing_out', False)):
+            self._schedule_auto_reconnect()
 
     def dispose(self):
         if self._disposed:

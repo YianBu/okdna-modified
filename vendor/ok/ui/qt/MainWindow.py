@@ -142,12 +142,16 @@ class MainWindow(KitWindow):
         # Prepare custom tabs and separate them by add_after_default_tabs
         before_custom_tabs = []
         after_custom_tabs = []
+        after_log_custom_tabs = []
         if custom_tabs := config.get('custom_tabs'):
             for tab in custom_tabs:
                 tab_obj = init_class_by_name(tab[0], tab[1])
                 tab_obj.executor = executor
                 if tab_obj.add_after_default_tabs:
-                    after_custom_tabs.append(tab_obj)
+                    if getattr(tab_obj, 'add_after_log', False):
+                        after_log_custom_tabs.append(tab_obj)
+                    else:
+                        after_custom_tabs.append(tab_obj)
                 else:
                     before_custom_tabs.append(tab_obj)
 
@@ -217,6 +221,10 @@ class MainWindow(KitWindow):
         from ok.ui.qt.shell.log_page import LogPage
         self.log_page = LogPage()
         self.add_page(self.log_page, "file", self.tr('Log'), SECTION_RUN)
+
+        for tab_obj in after_log_custom_tabs:
+            section = getattr(tab_obj, 'section', SECTION_GAME)
+            self.add_page(tab_obj, tab_obj.icon, self.app.tr(tab_obj.name), section)
 
         notification_tab = None
         for name, config_obj, option in global_config.get_all_visible_configs():

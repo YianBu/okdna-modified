@@ -767,10 +767,12 @@ class AutoDarkTask(AutoRoundsMixin, EquipmentCleanupMixin, DnaMenuNavigationMixi
             node = None
 
         def commission_point(icon=False):
+            # 只点「委托」图标本身：点是图标下方的文字或节点空隙都不会触发跳转
+            # （1600x900 实拍验证：图标中心 (345,447)/(345,462) 能进，文字 y=486 无反应）。
             if node is not None:
                 return (int(node.x + node.width / 2),
-                        int(node.y + node.height * (0.32 if icon else 0.78)))
-            return (344, 445 if icon else 487)
+                        int(node.y + node.height * 0.45))
+            return (345, 458)
 
         def click_commission(icon=False, name="activity_commission_entry"):
             x, y = commission_point(icon=icon)

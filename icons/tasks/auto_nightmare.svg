@@ -1,31 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
   <defs>
-    <linearGradient id="p1" x1="22" y1="6" x2="42" y2="58">
-      <stop stop-color="#F0A0A0"/>
-      <stop offset="1" stop-color="#9E2626"/>
+    <linearGradient id="color" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#FF9163"/>
+      <stop offset="1" stop-color="#ED4253"/>
+    </linearGradient>
+    <linearGradient id="xshade" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#4E39A9"/>
+      <stop offset="1" stop-color="#2E2162"/>
     </linearGradient>
   </defs>
-
-  <!-- continuous double helix passing BEHIND the eye-star (compact height) -->
-  <g stroke-linecap="round" fill="none">
-    <path d="M29 8.5 C 26.5 11, 26.5 14.5, 32 17.5 C 40.5 23, 40.5 28, 32 32 C 23.5 36, 23.5 41, 32 46.5 C 37.5 49.5, 37.5 53, 35 55.5" stroke="url(#p1)" stroke-width="2"/>
-    <path d="M35 8.5 C 37.5 11, 37.5 14.5, 32 17.5 C 23.5 23, 23.5 28, 32 32 C 40.5 36, 40.5 41, 32 46.5 C 26.5 49.5, 26.5 53, 29 55.5" stroke="url(#p1)" stroke-width="2" opacity="0.45"/>
-    <path d="M28.2 11.8 L35.8 11.8" stroke="#F0A0A0" stroke-width="1.4"/>
-    <path d="M30.6 15.2 L33.4 15.2" stroke="#F0A0A0" stroke-width="1.3"/>
-    <path d="M30.6 48.8 L33.4 48.8" stroke="#F0A0A0" stroke-width="1.3"/>
-    <path d="M28.2 52.2 L35.8 52.2" stroke="#F0A0A0" stroke-width="1.4"/>
-  </g>
-  <circle cx="29" cy="8.5" r="1.4" fill="#F0A0A0"/>
-  <circle cx="35" cy="8.5" r="1.4" fill="#F0A0A0"/>
-  <circle cx="35" cy="55.5" r="1.4" fill="#F0A0A0"/>
-  <circle cx="29" cy="55.5" r="1.4" fill="#F0A0A0"/>
-
-  <!-- chaos 8-point star, line style -->
-  <path d="M46.5 32 L38.4 33.9 L45 40.6 L36.9 38.4 L32 46.5 L27.1 38.4 L19 40.6 L25.6 33.9 L17.5 32 L25.6 30.1 L19 23.4 L27.1 25.6 L32 17.5 L36.9 25.6 L45 23.4 L38.4 30.1 Z"
-        fill="#FFFFFF" stroke="#C94040" stroke-width="2" stroke-linejoin="round"/>
-  <!-- central eye -->
-  <path d="M25 32 C 27.5 28.5, 30 27, 32 27 C 34 27, 36.5 28.5, 39 32 C 36.5 35.5, 34 37, 32 37 C 30 37, 27.5 35.5, 25 32 Z"
-        fill="#FFFFFF" stroke="#C94040" stroke-width="1.7" stroke-linejoin="round"/>
-  <circle cx="32" cy="32" r="3.2" fill="#FBEDED" stroke="#C94040" stroke-width="1.5"/>
-  <circle cx="32" cy="32" r="1.2" fill="#C94040"/>
+  <path d="M3 17 Q13 23 21 19 L16 8 32 17 48 8 43 19 Q51 23 61 17 L55 34 45 46 32 57 19 46 9 34Z" fill="url(#xshade)" stroke="#6843A4" stroke-width="2.6"/>
+  <path d="M5 21 24 28 16 34Z M59 21 40 28 48 34Z" fill="#9081ED"/>
+  <path d="M6 32 Q32 6 58 32 Q32 60 6 32Z" fill="#FFF1BB" stroke="#2E2162" stroke-width="3"/>
+  <circle cx="32" cy="32" r="13" fill="url(#color)" stroke="#9D2547" stroke-width="2.5"/>
+  <path d="M32 20Q41 32 32 44Q23 32 32 20Z" fill="#202149"/>
+  <circle cx="37" cy="27" r="3.3" fill="#FFFFFF"/>
+  <path d="M32 4 37 12 32 18 27 12Z" fill="url(#color)" stroke="#9D2547" stroke-width="2"/>
 </svg>

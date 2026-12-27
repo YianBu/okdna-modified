@@ -22,6 +22,10 @@ from ok.child_session import protocol, win_api
 AGENT_VERSION = 1
 STARTUP_CLEANUP_SECONDS = 180
 LOG_MAX_BYTES = 2 * 1024 * 1024
+WINDOW_WATCH_INTERVAL = 1.0
+WINDOW_REFIT_MIN_INTERVAL = 1.5
+WINDOW_WARN_INTERVAL = 15.0
+FRAME_STATS_INTERVAL = 60.0
 _CREATE_NEW_PROCESS_GROUP = 0x00000200
 _DETACHED_PROCESS = 0x00000008
 
@@ -66,6 +70,11 @@ class BrowserWindow:
         self._vp_rect = None
         self._vp_time = 0.0
         self._log = log or (lambda *args: None)
+        # Wall-clock time just before the browser was launched. Edge/Chrome inherit the
+        # agent's elevation and re-launch themselves through a short-lived launcher, so
+        # the Popen pid is gone within a second; the browser window belongs to a process
+        # created at/after this time. Anything older is someone else's browser.
+        self.launched_at = 0.0
         self.pos_valid = True
         self.scaling = 1.0
         self.frame_aspect_ratio = 0
@@ -97,10 +106,19 @@ class BrowserWindow:
         if self.title and self.title not in win32gui.GetWindowText(hwnd):
             return False
         if self.exe_names:
+            if not self.launched_at:
+                # Nothing launched by this agent yet: never pick up some other browser
+                # window that happens to be open in the session.
+                return False
             import psutil
             try:
                 _, pid = win32process.GetWindowThreadProcessId(hwnd)
                 if psutil.Process(pid).name().lower() not in self.exe_names:
+                    return False
+                # Only the browser launched by this agent (started at/after launched_at):
+                # another Edge/Chrome window in the session must never be captured, moved
+                # or refitted.
+                if psutil.Process(pid).create_time() < self.launched_at - 1.0:
                     return False
             except Exception:
                 return False
@@ -172,6 +190,56 @@ class BrowserWindow:
     def window_height(self):
         left, top, right, bottom = self._client_rect()
         return bottom - top
+
+    def dpi(self):
+        """The window's DPI (per-monitor aware); changes when the session's display changes."""
+        hwnd = self.hwnd
+        if not hwnd:
+            return 0
+        try:
+            return int(ctypes.windll.user32.GetDpiForWindow(hwnd))
+        except Exception:
+            return 0
+
+    @property
+    def minimized(self):
+        hwnd = self.hwnd
+        if not hwnd:
+            return False
+        try:
+            import win32gui
+            return bool(win32gui.IsIconic(hwnd))
+        except Exception:
+            return False
+
+    @property
+    def maximized(self):
+        hwnd = self.hwnd
+        if not hwnd:
+            return False
+        try:
+            import win32con
+            import win32gui
+            return bool(win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE) & win32con.WS_MAXIMIZE)
+        except Exception:
+            return False
+
+    def restore_for_resize(self):
+        """Undo minimized/maximized before resizing: Windows ignores a resize while zoomed."""
+        hwnd = self.hwnd
+        if not hwnd:
+            return False
+        try:
+            import win32con
+            import win32gui
+            maximized = bool(win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE) & win32con.WS_MAXIMIZE)
+            if win32gui.IsIconic(hwnd) or maximized:
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+                time.sleep(0.2)
+                return True
+        except Exception:
+            pass
+        return False
 
     def _client_rect(self):
         import win32gui
@@ -254,13 +322,10 @@ class BrowserWGC:
         window = self.window
 
         class EdgeWGC(WindowsGraphicsCaptureMethod):
-            def crop_image(self, frame):
-                if frame is None:
-                    return None
+            def _viewport_in_frame(self, frame_w, frame_h):
                 rect = window.viewport_rect()
                 if not rect:
                     return None
-                vx, vy, vw, vh = rect
                 target = window.hwnd
                 if not target:
                     return None
@@ -269,12 +334,31 @@ class BrowserWGC:
                     target, DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(bounds), ctypes.sizeof(bounds))
                 if result != 0:
                     return None
+                vx, vy, vw, vh = rect
                 x = vx - bounds.left
                 y = vy - bounds.top
-                fh, fw = frame.shape[:2]
-                if x < 0 or y < 0 or x + vw > fw or y + vh > fh:
+                if x < 0 or y < 0 or x + vw > frame_w or y + vh > frame_h:
                     return None
-                return frame[y:y + vh, x:x + vw]
+                return x, y, vw, vh
+
+            def read_mapped_frame(self, mapinfo):
+                # Crop the mapped BGRA buffer to the viewport before converting: only the
+                # game area is converted and the result is already a contiguous BGR frame
+                # (no full-window conversion or extra copy in the frame command).
+                import cv2
+                import numpy as np
+                from ok.device.capture_methods.bitblt_utils import PBYTE
+                fh, fw = self.last_size.Height, self.last_size.Width
+                area = self._viewport_in_frame(fw, fh)
+                if area is None:
+                    return None
+                x, y, vw, vh = area
+                mapped = np.ctypeslib.as_array(ctypes.cast(mapinfo.pData, PBYTE),
+                                               (fh, mapinfo.RowPitch // 4, 4))[:, :fw]
+                return np.ascontiguousarray(cv2.cvtColor(mapped[y:y + vh, x:x + vw], cv2.COLOR_BGRA2BGR))
+
+            def crop_image(self, frame):
+                return frame
 
         self._capture = EdgeWGC(window)
         self._hwnd = hwnd
@@ -318,6 +402,12 @@ class Agent:
         config = protocol.read_json(protocol.config_file(project_dir)) or {}
         self.window.configure(config.get('window') or {}, config.get('viewport'))
         self.close_apps = [name.lower() for name in config.get('close_apps') or []]
+        self._fit_lock = threading.Lock()
+        self._last_dpi = 0
+        self._last_screen = None
+        self._frame_count = 0
+        self._frame_time_sum = 0.0
+        self._stats_started = time.time()
 
     # --- browser --------------------------------------------------------------
 
@@ -326,12 +416,19 @@ class Agent:
         args = req.get('args') or []
         if not exe or not os.path.exists(exe):
             return {'error': f'browser executable not found: {exe}'}
+        # 先按浏览器 exe 名清掉子会话里残留的旧进程：新 agent 没有上一轮的 pid，
+        # 旧 Edge 还占着同一个 profile 时，新 Edge 会把启动交给旧实例并直接退出，
+        # DevToolsActivePort 不会写出来，Playwright 就报“启动超时（未拿到调试端口）”。
+        self._browser_exe = os.path.basename(exe).lower()
         self.close_browser()
         flags = _DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP
+        self.window.launched_at = time.time()
         proc = subprocess.Popen([exe, *args], close_fds=True, creationflags=flags)
         self._browser_proc = proc
-        self._browser_exe = os.path.basename(exe).lower()
         self.window._hwnd = 0
+        self.window._vp_rect = None
+        self._last_dpi = 0
+        self._last_screen = None
         self.log(f'launched browser {exe} pid={proc.pid}')
         return {'ok': True, 'pid': proc.pid}
 
@@ -340,9 +437,9 @@ class Agent:
         proc = self._browser_proc
         self._browser_proc = None
         try:
-            import psutil
             if proc is not None:
                 try:
+                    import psutil
                     parent = psutil.Process(proc.pid)
                     for child in parent.children(recursive=True):
                         try:
@@ -353,6 +450,7 @@ class Agent:
                     closed += 1
                 except Exception:
                     pass
+            import psutil
             name = self._browser_exe
             if name and self.is_child_session:
                 for p in psutil.process_iter(['pid', 'name']):
@@ -364,6 +462,13 @@ class Agent:
                         continue
         except Exception as e:
             self.log(f'close browser failed: {e!r}')
+        try:
+            self._capture.close()
+        except Exception:
+            pass
+        self.window.launched_at = 0.0
+        self.window._hwnd = 0
+        self.window._vp_rect = None
         if closed:
             self.log(f'closed {closed} browser process(es)')
         return {'ok': True, 'closed': closed}
@@ -380,7 +485,9 @@ class Agent:
             info.update(title=win32gui.GetWindowText(hwnd),
                         width=vp[2] if vp else self.window.width,
                         height=vp[3] if vp else self.window.height,
-                        foreground=foreground == hwnd)
+                        foreground=foreground == hwnd,
+                        minimized=self.window.minimized,
+                        dpi=self.window.dpi())
         info['screen'] = [ctypes.windll.user32.GetSystemMetrics(0), ctypes.windll.user32.GetSystemMetrics(1)]
         return info
 
@@ -403,8 +510,13 @@ class Agent:
 
     def fit_viewport(self, target_w, target_h):
         """Resize the browser window so its renderer viewport is exactly target_w x target_h."""
+        with self._fit_lock:
+            return self._fit_viewport_locked(int(target_w), int(target_h))
+
+    def _fit_viewport_locked(self, target_w, target_h):
         import win32con
         import win32gui
+        self.window.restore_for_resize()
         hwnd = self.window.hwnd
         if not hwnd:
             return {'ok': False}
@@ -414,8 +526,8 @@ class Agent:
             vp = self.window.viewport_rect()
             if not vp:
                 return {'ok': False}
-            dw = int(target_w) - vp[2]
-            dh = int(target_h) - vp[3]
+            dw = target_w - vp[2]
+            dh = target_h - vp[3]
             if abs(dw) <= 1 and abs(dh) <= 1:
                 break
             left, top, right, bottom = win32gui.GetWindowRect(hwnd)
@@ -430,6 +542,93 @@ class Agent:
 
     def frame(self):
         return self._capture.frame()
+
+    def _log_frame_stats(self):
+        now = time.time()
+        elapsed = now - self._stats_started
+        if elapsed < FRAME_STATS_INTERVAL:
+            return
+        count = self._frame_count
+        total = self._frame_time_sum
+        self._stats_started = now
+        self._frame_count = 0
+        self._frame_time_sum = 0.0
+        if count:
+            self.log(f'frame stats: {count} in {elapsed:.0f}s ({count / elapsed:.1f} fps), '
+                     f'avg frame command {total / count * 1000:.1f} ms')
+
+    def watch_window(self):
+        """Keep the browser window fitted to the configured viewport.
+
+        RDP reconnects, display/DPI changes or an accidental minimize change the browser
+        window (and with it the viewport the host crops frames to). Without this the host
+        would keep receiving wrong-sized frames or no frames until the task is restarted.
+        """
+        last_fit = 0.0
+        last_warn = 0.0
+        was_minimized = False
+        was_maximized = False
+        while not self.exit_event.is_set():
+            try:
+                self._log_frame_stats()
+                hwnd = self.window.hwnd
+                if hwnd:
+                    dpi = self.window.dpi()
+                    screen = (ctypes.windll.user32.GetSystemMetrics(0),
+                              ctypes.windll.user32.GetSystemMetrics(1))
+                    changed = []
+                    if self._last_dpi and dpi and dpi != self._last_dpi:
+                        changed.append(f'dpi {self._last_dpi}->{dpi}')
+                    if self._last_screen and screen != self._last_screen:
+                        changed.append(f'screen {self._last_screen[0]}x{self._last_screen[1]}'
+                                       f'->{screen[0]}x{screen[1]}')
+                    self._last_dpi = dpi or self._last_dpi
+                    self._last_screen = screen
+                    if changed:
+                        self.log('display changed (' + ', '.join(changed) + '), refitting viewport')
+                    if self.window.minimized:
+                        if not was_minimized:
+                            self.log(f'browser window minimized, restoring (hwnd={hwnd})')
+                        was_minimized = True
+                        self.window.restore_for_resize()
+                        self.window._vp_rect = None
+                    elif was_minimized:
+                        was_minimized = False
+                        self.log('browser window restored')
+                    if self.window.maximized:
+                        if not was_maximized:
+                            self.log(f'browser window maximized, restoring to {self.window.viewport[0]}x'
+                                     f'{self.window.viewport[1]}')
+                        was_maximized = True
+                        self.window.restore_for_resize()
+                        self.window._vp_rect = None
+                        last_fit = 0.0
+                    else:
+                        was_maximized = False
+                    target = self.window.viewport
+                    vp = self.window.viewport_rect()
+                    mismatch = bool(vp) and (abs(vp[2] - target[0]) > 1 or abs(vp[3] - target[1]) > 1)
+                    now = time.monotonic()
+                    if (mismatch or changed) and now - last_fit >= WINDOW_REFIT_MIN_INTERVAL:
+                        last_fit = now
+                        if mismatch and now - last_warn >= WINDOW_WARN_INTERVAL:
+                            last_warn = now
+                            self.log(f'viewport {vp[2]}x{vp[3]} != target {target[0]}x{target[1]}, refitting')
+                        reply = self.fit_viewport(target[0], target[1])
+                        fitted = (reply or {}).get('viewport')
+                        if not (fitted and abs(fitted[2] - target[0]) <= 1 and abs(fitted[3] - target[1]) <= 1):
+                            last_fit = now + WINDOW_REFIT_MIN_INTERVAL * 2.5
+                else:
+                    was_minimized = False
+                    was_maximized = False
+                    self._last_dpi = 0
+                    self._last_screen = None
+            except Exception as e:
+                now = time.monotonic()
+                if now - last_warn >= WINDOW_WARN_INTERVAL:
+                    last_warn = now
+                    self.log(f'window watchdog failed: {e!r}')
+            self.exit_event.wait(WINDOW_WATCH_INTERVAL)
 
     # --- background cleanup (this session only) -------------------------------
 
@@ -498,11 +697,15 @@ class Agent:
             if not self.window.hwnd:
                 return {'error': 'browser window not found in the child session'}, None
             import numpy as np
+            started = time.perf_counter()
             frame = self.frame()
             if frame is None:
                 return {'ok': False, 'w': 0, 'h': 0}, None
-            frame = np.ascontiguousarray(frame)
-            return {'ok': True, 'w': frame.shape[1], 'h': frame.shape[0]}, frame.tobytes()
+            if not frame.flags['C_CONTIGUOUS']:
+                frame = np.ascontiguousarray(frame)
+            self._frame_count += 1
+            self._frame_time_sum += time.perf_counter() - started
+            return {'ok': True, 'w': frame.shape[1], 'h': frame.shape[0]}, frame
         if cmd == 'sign_out':
             threading.Timer(0.5, self.sign_out).start()
             return {'ok': True}, None
@@ -574,6 +777,10 @@ class Agent:
                     conn, _ = server.accept()
                 except socket.timeout:
                     continue
+                try:
+                    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                except OSError:
+                    pass
                 conn.settimeout(None)
                 threading.Thread(target=self.serve_connection, args=(conn,), daemon=True).start()
         finally:
@@ -637,6 +844,7 @@ def run(project_dir, elevated_relaunch=False, any_session=False):
         agent = Agent(project_dir, log)
         threading.Thread(target=agent.close_startup_apps, daemon=True).start()
         threading.Thread(target=agent.dismiss_system_app_errors, daemon=True).start()
+        threading.Thread(target=agent.watch_window, daemon=True, name='BrowserWindowWatch').start()
         agent.serve()
     except Exception:
         log('agent failed:\n' + traceback.format_exc())

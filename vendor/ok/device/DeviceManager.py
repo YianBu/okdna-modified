@@ -683,6 +683,15 @@ class DeviceManager:
         elif preferred['device'] == 'browser':
             try:
                 from ok.child_session import runtime as child_session_runtime
+                if self.child_session_config and not child_session_runtime.is_ready():
+                    # 默认只用子会话跑云游戏：子会话还没就绪（启动/重连中）就等它，
+                    # 不在主会话先起一个本地 Edge 云游戏窗口。子会话就绪后页面会再调
+                    # device_manager.start() 走到下面创建 ChildSessionBrowserCaptureMethod。
+                    if self.capture_method is not None:
+                        self.capture_method.close()
+                        self.capture_method = None
+                    preferred['connected'] = False
+                    return
                 use_child = bool(self.child_session_config) and child_session_runtime.is_ready()
                 if use_child:
                     from ok.child_session.browser_capture import ChildSessionBrowserCaptureMethod
@@ -703,6 +712,10 @@ class DeviceManager:
                 self.hwnd_window = self.capture_method.window_adapter
                 if not isinstance(self.interaction, BrowserInteraction):
                     self.interaction = BrowserInteraction(self.capture_method)
+                elif self.interaction.capture is not self.capture_method:
+                    # capture 换了对象（本机 <-> 子会话）时交互也必须跟到新的 capture：
+                    # 否则点击/按键还发往已经关闭的旧页面，画面在刷新但点了没反应。
+                    self.interaction.capture = self.capture_method
 
                 if not self.capture_method.connected():
                     self.capture_method.start_browser()

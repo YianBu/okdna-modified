@@ -1,40 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
   <defs>
-    <linearGradient id="p1" x1="44" y1="8" x2="58" y2="46">
-      <stop stop-color="#96DFD5"/>
-      <stop offset="1" stop-color="#14776D"/>
+    <linearGradient id="color" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#75F5D7"/>
+      <stop offset="1" stop-color="#0EACAA"/>
+    </linearGradient>
+    <linearGradient id="xcolor" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#FF9163"/>
+      <stop offset="1" stop-color="#ED4253"/>
     </linearGradient>
   </defs>
-
-  <!-- fishing rod -->
-  <path d="M9 57 L50 13" fill="none" stroke="#1FA89B" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M14 52 L21 45" stroke="url(#p1)" stroke-width="3.4" stroke-linecap="round"/>
-  <circle cx="26" cy="39.5" r="2.6" fill="#FFFFFF" stroke="#1FA89B" stroke-width="1.4"/>
-  <circle cx="26" cy="39.5" r="0.9" fill="#1FA89B"/>
-  <circle cx="50" cy="13" r="1.6" fill="none" stroke="#1FA89B" stroke-width="1.3"/>
-
-  <!-- helix fishing line -->
-  <g stroke-linecap="round" fill="none">
-    <path d="M51.5 15.5 C 56 20, 56 25, 51.5 29.5 C 47 34, 47 38, 51.5 42" stroke="url(#p1)" stroke-width="1.7"/>
-    <path d="M51.5 15.5 C 47 20, 47 25, 51.5 29.5 C 56 34, 56 38, 51.5 42" stroke="url(#p1)" stroke-width="1.7" opacity="0.5"/>
-    <path d="M49.5 20.5 L53.5 20.5" stroke="#96DFD5" stroke-width="1.3"/>
-    <path d="M49.5 25 L53.5 25" stroke="#96DFD5" stroke-width="1.3"/>
-    <path d="M49.5 34 L53.5 34" stroke="#96DFD5" stroke-width="1.3"/>
-    <path d="M49.5 38 L53.5 38" stroke="#96DFD5" stroke-width="1.3"/>
+  <g transform="rotate(22 32 32)">
+    <rect x="29" y="3" width="6" height="51" rx="3" fill="url(#xcolor)" stroke="#9D2547" stroke-width="2.6"/>
+    <path d="M19 34 Q19 24 32 14 Q45 24 45 34 Q45 45 32 51 Q19 45 19 34Z" fill="url(#xcolor)" stroke="#9D2547" stroke-width="3"/>
+    <path d="M21 32Q32 36 43 32V37Q32 43 21 37Z" fill="#FFF1BB"/>
+    <path d="M25 28Q26 25 29 23" fill="none" stroke="#FFFFFF" stroke-width="2.4"/>
   </g>
-
-  <!-- hook -->
-  <path d="M51.5 42 C 51.5 46, 49 47.5, 47 46.5" fill="none" stroke="#1FA89B" stroke-width="1.5" stroke-linecap="round"/>
-  <circle cx="47" cy="46.5" r="0.8" fill="#1FA89B"/>
-
-  <!-- leaping fish -->
-  <path d="M45.5 46.5 C 43 41, 34.5 40.5, 28.5 45 C 34.5 50.5, 43 51.5, 45.5 46.5 Z"
-        fill="#FFFFFF" stroke="#1FA89B" stroke-width="1.9" stroke-linejoin="round"/>
-  <path d="M29 45 L22 41.5 L24.5 45 L22 48.5 Z" fill="#E8F8F6" stroke="#1FA89B" stroke-width="1.5" stroke-linejoin="round"/>
-  <path d="M36 43.5 C 35 45, 35 46.5, 36 48" fill="none" stroke="#96DFD5" stroke-width="1.1" opacity="0.8"/>
-  <circle cx="41" cy="44.5" r="1.6" fill="#FFFFFF" stroke="#1FA89B" stroke-width="1.3"/>
-  <circle cx="41" cy="44.5" r="0.7" fill="#1FA89B"/>
-
-  <!-- ripples -->
-  <path d="M10 56.5 C 14.5 54.5, 19 54.5, 23.5 56.5 C 28 58.5, 32.5 58.5, 37 56.5" fill="none" stroke="#96DFD5" stroke-width="1.5" stroke-linecap="round" opacity="0.8"/>
+  <path d="M4 41Q11 35 23 41T44 42Q52 38 60 39Q54 53 39 52T18 48Q11 47 4 50Z" fill="url(#color)" stroke="#0B626E" stroke-width="2.7"/>
+  <path d="M16 55C25 53 30 61 43 57" fill="none" stroke="#0EACAA" stroke-width="3.5"/>
+  <g transform="translate(12 18)">
+    <path d="M0 -7 Q2 -2 7 0 Q2 2 0 7 Q-2 2 -7 0 Q-2 -2 0 -7Z" fill="#75F5D7" stroke="#0B626E" stroke-width="1.9"/>
+  </g>
 </svg>

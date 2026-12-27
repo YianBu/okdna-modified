@@ -1,35 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
   <defs>
-    <linearGradient id="p1" x1="22" y1="14" x2="42" y2="50">
-      <stop stop-color="#93D9B8"/>
-      <stop offset="1" stop-color="#177A4E"/>
+    <linearGradient id="color" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#82F2B6"/>
+      <stop offset="1" stop-color="#09A77B"/>
+    </linearGradient>
+    <linearGradient id="shade" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#09A77B"/>
+      <stop offset="1" stop-color="#116353"/>
+    </linearGradient>
+    <linearGradient id="xcolor" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#FFDC62"/>
+      <stop offset="1" stop-color="#F69421"/>
     </linearGradient>
   </defs>
-
-  <!-- compass rose fill -->
-  <circle cx="32" cy="32" r="17.5" fill="#F3FCF8"/>
-  <!-- rings -->
-  <circle cx="32" cy="32" r="17.5" fill="none" stroke="#22A06B" stroke-width="2.2"/>
-  <circle cx="32" cy="32" r="13.5" fill="none" stroke="#93D9B8" stroke-width="0.9" opacity="0.8"/>
-  <!-- diagonal ticks -->
-  <g stroke="#93D9B8" stroke-width="1" stroke-linecap="round" opacity="0.85">
-    <path d="M44.4 19.6 L42.4 21.6 M19.6 19.6 L21.6 21.6 M44.4 44.4 L42.4 42.4 M19.6 44.4 L21.6 42.4"/>
+  <circle cx="32" cy="32" r="27" fill="url(#color)" stroke="#116353" stroke-width="3"/>
+  <circle cx="32" cy="32" r="21" fill="#E9FFDB" stroke="#116353" stroke-width="2.5"/>
+  <path d="M32 13v4 M51 32h-4 M32 51v-4 M13 32h4" fill="none" stroke="#09A77B" stroke-width="3.5"/>
+  <g transform="rotate(42 32 32)">
+    <path d="M32 4 42 32 32 60 22 32Z" fill="url(#color)" stroke="#116353" stroke-width="2.7"/>
+    <path d="M32 4 42 32H22Z" fill="url(#xcolor)" stroke="#A14C15" stroke-width="2.5"/>
+    <path d="M32 8 32 32 24 32Z" fill="#FFF8CE"/>
+    <path d="M32 55 32 32 40 32Z" fill="url(#shade)"/>
+    <circle cx="32" cy="32" r="6" fill="#FFFFFF" stroke="#116353" stroke-width="3"/>
   </g>
-  <!-- cardinal ticks -->
-  <g stroke="#22A06B" stroke-width="1.7" stroke-linecap="round">
-    <path d="M32 14.5 V18.5 M32 45.5 V49.5 M14.5 32 H18.5 M45.5 32 H49.5"/>
-  </g>
-
-  <!-- helix needle: connects the N & S ticks, darker green -->
-  <g stroke-linecap="round" fill="none">
-    <path d="M32 18.5 C 26 23, 26 28, 32 32 C 38 36, 38 41, 32 45.5" stroke="#177A4E" stroke-width="2"/>
-    <path d="M32 18.5 C 38 23, 38 28, 32 32 C 26 36, 26 41, 32 45.5" stroke="#177A4E" stroke-width="2" opacity="0.55"/>
-    <path d="M29 23.8 H35" stroke="#21945B" stroke-width="1.4"/>
-    <path d="M29 40.2 H35" stroke="#21945B" stroke-width="1.4"/>
-    <path d="M30.6 28 H33.4" stroke="#21945B" stroke-width="1.2"/>
-    <path d="M30.6 36 H33.4" stroke="#21945B" stroke-width="1.2"/>
-  </g>
-  <!-- pivot (covers the helix crossing = needle hub) -->
-  <circle cx="32" cy="32" r="3.4" fill="#FFFFFF" stroke="#177A4E" stroke-width="1.5"/>
-  <circle cx="32" cy="32" r="1.1" fill="#177A4E"/>
 </svg>

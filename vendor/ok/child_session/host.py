@@ -35,6 +35,7 @@ def settings():
             'close_apps': list(DEFAULT_CLOSE_APPS),
             'elevate': True,
             'view_only': True,
+            'auto_start': True,
         })
     return _settings
 

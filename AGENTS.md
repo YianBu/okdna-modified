@@ -22,7 +22,7 @@
   排查过程、踩过的坑、设计取舍写进提交信息；那些留在与用户的对话里，需要留档就写进代码注释
   或本文件。
 - 本仓库的版本号（`v1.x`）与上游完全独立，不要拿上游的 tag 做比较或参考。本仓库自己的发布
-  序列到目前是 `v1.0.1`…`v1.3.9`（另有 CI 用的 `launcher-base-v1.0.1`，在远端，不是版本号）。
+  序列到目前是 `v1.0.1`…`v1.4.0`（另有 CI 用的 `launcher-base-v1.0.1`，在远端，不是版本号）。
   本地 tag 已清理过，只剩本仓库自己的 `v1.x`；万一又看到上游 tag（换了机器、重新克隆等），
   别照它们编号，本地删掉即可。
 - 版本号**逢 10 进 1**：`v1.0.9` 之后是 `v1.1.0`（不是 `v1.0.10`），`v1.1.9` 之后是 `v1.2.0`，
@@ -30,7 +30,7 @@
   步骤，Release 被跳过），后来作为新版本正式发出，现在已经在用。
 - **「传云」的含义**：用户说「传云」（或「传云 git」「推送更新」）时，默认理解为「提交改动 ->
   本仓库版本号 +1 打 annotated tag -> 推送」：即 `git push mine master` 加
-  `git push mine <下一个版本号>`（当前下一个是 `v1.4.0`），让 CI 出 release 给 Launcher 用户。
+  `git push mine <下一个版本号>`（当前下一个是 `v1.4.1`），让 CI 出 release 给 Launcher 用户。
   推完把下一个版本号记住（再次「传云」时就再 +1）。**只推这一个 tag，绝不 `--tags`。**
 - **说「传云」时这一版已经实测过、是稳定版**：用户说「传云」时，不要再去跑测试、也不要回头质疑改动，直接提交 + 打 annotated tag + 推送就行。
 - 发布 = 打 `v*` tag 推到 `mine`：CI 按 tag 改写 `src/config.py` 的 version 并发布 release，
@@ -521,7 +521,9 @@
 ### 子会话（Child Session，云游戏在 Windows 子会话里运行）
 
 - **入口**：侧栏「子会话」页（`vendor/ok/ui/qt/child_session/child_session_page.py`，
-  `custom_tabs` 注册；配置 `src/config.py` 的 `child_session: {resolution: (1920,1080)}`）。
+  `custom_tabs` 注册；`CustomTab` 用 `add_after_log = True` + `section = 'run'`，
+  在「运行」栏排第三：任务 / 日志 / 子会话）；配置 `src/config.py` 的
+  `child_session: {resolution: (1920,1080)}`。
   页面状态：启用 Windows 子会话（需管理员一次）、启动/停止、内嵌 RDP 画面、仅观看开关、
   登录密码（Credential Manager + DPAPI 兜底文件）、代理以管理员运行、子会话内关闭的开机启动程序。
 - **架构（移植 ok-script 的 child_session，改成云游戏）**：宿主 ok-dna 留在主会话；
@@ -534,8 +536,21 @@
   传给宿主（`ChildSessionBrowserCaptureMethod(BrowserCaptureMethod)`，`is_child_session=True`）。
 - **切换**：页面状态轮询到代理可用后 `runtime.set_ready(True)` 并触发
   `DeviceManager.start()`；`DeviceManager.do_start` 的 browser 分支在 `runtime.is_ready()` 时
-  创建 `ChildSessionBrowserCaptureMethod`，否则回到本机 `BrowserCaptureMethod`；页面停止/断开
-  轮询会把 ready 置回 False 并切回本机。任务运行中不切换（`current_task` 非空时跳过）。
+  创建 `ChildSessionBrowserCaptureMethod`；**默认只用子会话**：配置了 `child_session` 但还没
+  就绪时直接保持未连接并返回（不再创建本机 `BrowserCaptureMethod`，不在主会话另起本地 Edge），
+  等子会话就绪后由页面再触发 `device_manager.start()`。换了 `capture_method` 对象时必须同时
+  把 `BrowserInteraction.capture` 指到新 capture（否则点击/按键仍发往已关闭的旧页面，画面
+  在刷新但点什么都没反应；这是启动先建了本机 capture 再切子会话时点击失效的根因）。
+  页面停止/断开轮询会把 ready 置回 False。
+- **启动自动连接 / 退出注销**：`ChildSessionPage` 启动 2 秒后自动 `start_session()`（配置
+  `auto_start` 默认 True，设置里的「启动时自动连接」可关）；关闭 ok-dna（含托盘退出）
+  `aboutToQuit` 调 `_sign_out_on_close` → `host.sign_out_child_session()` 注销子会话。
+  冷启动时要等 RDP 登录 + 代理拉起约 10 秒；`StartController.start_device` 会等子会话
+  capture 连上，不再走本机浏览器。
+- **代理重启浏览器先清旧进程**：`agent_server.start_browser` 在 `close_browser()` 之前就设
+  `_browser_exe`，按 exe 名清掉子会话里残留的 Edge/Chrome；新 agent 没有上一轮的 pid，
+  旧 Edge 占着同一 profile 时新 Edge 会把启动交给旧实例直接退出，`DevToolsActivePort`
+  不写出来，Playwright 就报「子会话浏览器启动超时（未拿到调试端口）」。
 - **只在子会话代理里能做/不能做的事**：代理必须 **per-monitor DPI aware**（agent.py 启动时设），
   否则 win32 坐标是 0.8× 逻辑像素、和 WGC 物理帧对不上；`fit_viewport` 把浏览器窗口调到
   页面视口正好 = 配置分辨率（不要用 CDP `set_viewport_size` 做 emulation，overlay 改不了
@@ -549,8 +564,84 @@
 - **日志**：宿主 `logs/ok-script.log`；代理写到 `logs/child_session_agent.log`；启动引导
   `%LOCALAPPDATA%\ok-dna\child_session\agent-boot.log`；凭据目标
   `ok-dna/child-session/localhost`；状态文件在 `%LOCALAPPDATA%\ok-dna\child_session\<key>.*.json`。
+- **焦点 / mouseleave / pointer-lock 兜底（`page_guard.py` + `BrowserInteraction`）**：子会话里
+  页面被 Playwright 的 CDP 事件驱动，宿主鼠标并不在子会话页面上；真实光标/RDP 重连/最小化会
+  让页面收到 `mouseleave`，窗口失焦时 Chromium 也会自己丢掉真实 pointer lock（不是页面调的
+  `exitPointerLock`）。`page_guard.INSTALL_JS` 在 attach 时注入页面（被导航清掉时由守护 tick
+  自动重装），只记录状态：`exitPointerLock` 被包一层区分「页面自己退出」和「浏览器掉锁」，
+  记录最后一次鼠标位置与 `mouseleave/mouseout`；`setActive(true)`（有任务在跑时）下，收到
+  游离的 `mouseleave` 100ms 后在最后一次鼠标位置补发 `pointerenter/pointerover/mouseenter/
+  mouseover/mousemove`，把页面的「鼠标在画面内」状态拉回来。`BrowserInteraction._watch_modifiers`
+  在 `is_child_session` 下不做宿主前台检测，改为每 0.5 秒（空闲 2 秒）调
+  `_child_session_guard_tick`：`involuntaryUnlockAt` 有值就清标记并用 CDP `userGesture`
+  重锁（`_reacquire_pointer_lock_async`），`hasFocus` 为假就重开焦点仿真。没任务在跑时不修，
+  不影响手动操作子会话。注意指针锁定「掉锁」判定依赖 t=0 的 `lastLockedAt`，所以只在曾经锁过
+  之后才可能触发。
+- **窗口/DPI 守护（代理 `watch_window` 线程，每 1s）**：RDP 重连、显示/DPI 变化或误最小化/
+  最大化会改变浏览器窗口（视口尺寸随之变化），宿主会收到错尺寸或没有帧。代理线程检测
+  `IsIconic`/`WS_MAXIMIZE`、`GetDpiForWindow`、屏幕分辨率和 `viewport_rect()` 与配置视口
+  （`window.viewport`，1600×900）不一致时，先 `restore_for_resize()`（先还原再改，最大化时
+  `SetWindowPos` 会被忽略）再 `fit_viewport`；`fit_viewport` 加了 `_fit_lock`。宿主
+  `ChildSessionBrowserCaptureMethod.do_get_frame_wait` 也会拒收尺寸不等于配置分辨率的帧并
+  限频调 `fit_viewport`（不会把错尺寸帧喂给按 1600×900 定框的任务）。`agent.py` 优先
+  `SetProcessDpiAwarenessContext(PER_MONITOR_V2=-4)`，失败再退回 shcore。
+- **只认自己启动的浏览器窗口**：`BrowserWindow.launched_at` 在 `start_browser` 里 Popen 前记下时间，
+  `_matches` 只接受 exe 匹配且进程创建时间不早于 `launched_at - 1s` 的窗口；没启动过
+  （`launched_at=0`）一律不匹配。**不能按 Popen 的 pid 认**：代理跑在子会话里是提权的，Edge 会
+  经一个短命 launcher 重新拉起自己，Popen pid 一秒内就退出，真正持有窗口的 msedge.exe 进程
+  其 ppid 已不存在（2026-12-27 实机踩到：按 pid/父链都匹配不到窗口，`fit_viewport` 返回
+  `ok: False`、抓帧全失败）。按创建时间过滤后，`--any-session` 测试或子会话里有别的
+  Edge/Chrome（创建时间早于 `launched_at`）时也不会被误抓或误改窗口。
+- **异常重连**：宿主 capture 在页面关闭/CDP 断开（`is_closed()` 为真，1.5 秒宽限）、代理报
+  `browser window not found`（浏览器进程没了，同样按 1.5 秒宽限）或超过 12 秒没有合格帧
+  （页面还活着则等 24 秒让 WGC 自愈）时，`_schedule_recover` 在 Playwright 循环里
+  `_close_async` → `_start_browser_async`（经代理重拉浏览器并重新 attach/装 guard），
+  冷却 20 秒；`close()` 会把 `_closed` 置真、取消还在跑的 `_recover_task`，避免收尾和重连互相踩。
+  **WGC 窗口关闭回调不能同步 close**：浏览器窗口被关/崩时 WGC 的 Closed 回调在 GraphicsCapture
+  线程里，旧代码直接把 `self.close` 当回调，在回调里释放最后一个 WinRT 对象会让
+  GraphicsCapture.dll 在自己回调栈上被卸载，报 `GraphicsCapture.dll_unloaded` 0xC0000005，
+  把整个子会话代理一起带崩（2026-12-27 实机杀浏览器复现，代理 PID 当场消失、Page 只能重新拉
+  代理）。现在 `WindowsGraphicsCaptureMethod._on_capture_item_closed` 只另起线程调 `close`，
+  并保留 delegate 引用（`_closed_handler`）。`ChildSessionPage` 另有两条自愈：子会话连着但代理
+  连续 3 次轮询（约 6 秒）无响应就自动重新 `_start_agent_launcher()` 拉代理；已登录运行中 RDP
+  画面意外断开（`_on_disconnected` 且 `was_logged_in`）按 3/6/9/12/15 秒退避自动 `start_session()`，
+  最多 5 次（`_signing_out`/`_stopping`/`_disposed` 时不触发）。
+- **帧率 / 传输优化**：代理 WGC 的 `EdgeWGC.read_mapped_frame` 先在映射的 BGRA 缓冲里裁出
+  视口再 `cvtColor`，只转换游戏区域且结果本身连续，`frame` 命令不再 `np.ascontiguousarray`/
+  `tobytes()`；`protocol.send_message` 头行与 payload 分开 `sendall(memoryview)`（payload
+  可以是 numpy 数组），`read_message` 用 `bytearray` + `readinto` 原地填，宿主
+  `np.frombuffer` 零拷贝且可写；两端设 `TCP_NODELAY`、宿主加大 socket 缓冲。代理每分钟
+  在 `child_session_agent.log` 记一行 `frame stats: N in 60s (x fps), avg frame command ...`。
+  本机同会话 30fps 测试页实测：帧请求往返 p50 ~33ms（跟显示节奏走）、p90 从 ~49ms 降到 ~34ms。
 - **验证状态与后续**：本机做过「同会话 + `--any-session`」端到端验证：代理拉起 Edge →
   CDP 连接 → `fit_viewport` 视口 800×600 → WGC 抓帧 800×600 颜色正确 → `close_browser` 收尾；
-  真正的 RDP 子会话（需要账户密码/CredSSP 登录）尚未在本机实跑，首次接入后按实机日志继续调。
-  后续优化方向：子会话里云游戏页面的 mouseleave/pointer-lock 门控（宿主鼠标不在子会话时
-  兜底派发 focus/mouseenter 或保持 pointer lock）、视口/屏幕 DPI 变化、帧率优化。
+  另有真实子会话实机日志（暗黑驱离连续跑、整点退本重进正常）。2026-12-27 真实子会话（提权
+  代理 + RDP session）实测通过：启动/attach 后 MCP `screenshot` 拿到新的 1600×900 云游戏画面；
+  主动 `fit_viewport 1200x700` 后 0.4s 被看门狗拉回 1600×900；杀掉子会话里的 msedge 进程后
+  代理不崩、同代理 1.8s 重拉浏览器并重连（`browser reconnected`，截图恢复）；MCP 跑一个只读
+  测试任务 15s：469 帧 31.2fps、0 坏帧，任务运行时页面 guard `active: True`、注入 `mouseleave`
+  后 `enterDispatched` +1，任务结束 ~2s 内 `active: False`；任务中途 `restart` 代理（换新 pid），
+  1.6s 内经新代理重拉浏览器恢复，30s 任务 447 帧 0 坏帧成功结束。同会话本地测试页还验证过
+  模拟掉锁 0.6s 重锁、最小化 0.7s 恢复、最大化还原、页面 reload 0.8s 重装 guard。
+  尚未在真实云游戏「开始游戏」进局后验证的：真实 pointer lock 被浏览器/RDP 掉锁后的重锁、
+  长时间挂机；需要实跑一晚看 `child_session_agent.log` 的 `frame stats` 和 `ok-script.log`。
+
+### MCP（本地任务开发接口）
+
+- 项目根目录 `.mcp.json` 注册 `ok-dna`：`http://127.0.0.1:8765/mcp`，
+  `Authorization: Bearer <token>`（token 与本地 `ok-dna/start-source.bat` 里的
+  `OK_SCRIPT_MCP_TOKEN` 一致；不要推到公开仓库）。
+- 本地 ok-dna 的 `configs/Basic Options.json` 里 `"Enable MCP Server": true`（框架默认关闭）；
+  Python313 环境装了 `mcp==2.4.1`、`uvicorn==0.58.0`。启动后连接记录在
+  `logs/mcp/connections/<pid>-<port>.json`。工具：`list_skills / get_skill / list_tasks /
+  reload_tasks / run_task / get_run_status / stop_task / exit_process / screenshot`。
+- 当前会话的 Claude 工具列表不会热加载 `.mcp.json`；调试时可直接用 Python 走
+  streamable HTTP JSON-RPC 调这些工具。
+
+### 暗黑活动页「委托」节点
+
+- 新版「步入梦乡」活动页里「委托」节点**只有点图标本身才触发跳转**：模板
+  `activity_commission_entry`（bbox 300,420,90,85）匹配分 0.974，但点文字（y≈486）无反应；
+  图标中心 (345,447)/(345,462) 都能进。`AutoDarkTask.enter_activity_first_item` 的
+  `commission_point` 已统一点图标中部（`node.y + node.height * 0.45`，兜底 (345,458)）。
+  该点击走子会话 `BrowserInteraction`，前提是交互已跟到新的 capture（见「子会话」）。

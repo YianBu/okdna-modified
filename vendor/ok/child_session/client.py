@@ -53,6 +53,15 @@ class AgentClient:
             sock = socket.create_connection((protocol.HOST, int(info['port'])), timeout=CONNECT_TIMEOUT)
         except OSError as e:
             raise AgentError(f'cannot reach the child-session agent: {e}') from e
+        for option, size in ((socket.SO_RCVBUF, 8 << 20), (socket.SO_SNDBUF, 1 << 20)):
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, option, size)
+            except OSError:
+                pass
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
         sock.settimeout(CALL_TIMEOUT)
         reader = sock.makefile('rb')
         protocol.send_message(sock, {'cmd': 'hello', 'token': info.get('token'),
@@ -99,7 +108,11 @@ class AgentClient:
         reply, payload = self.request('frame')
         if not payload:
             return None
-        return np.frombuffer(payload, np.uint8).reshape(reply['h'], reply['w'], 3)
+        width, height = int(reply['w']), int(reply['h'])
+        if len(payload) != width * height * 3:
+            raise AgentError(f'child-session frame payload has wrong size: {len(payload)} != {width}x{height}x3')
+        # read_message fills a bytearray, so frombuffer stays zero-copy and writable.
+        return np.frombuffer(payload, np.uint8).reshape(height, width, 3)
 
     def wait_until_reachable(self, timeout: float, exit_event=None, cancelled=None) -> bool:
         deadline = time.monotonic() + timeout

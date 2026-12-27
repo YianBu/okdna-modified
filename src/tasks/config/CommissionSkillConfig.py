@@ -35,7 +35,7 @@ class CommissionSkillConfig(BaseDNATask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.icon = FluentIcon.SETTING
+        self.icon = "icons/tasks/skill_settings.svg"
         self.name = "全局技能设定"
         self.description = "不需要按开始"
         self.group_name = "任务设定"

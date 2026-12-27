@@ -52,7 +52,7 @@ class AutoRecordTask(DNAOneTimeTask, BaseDNATask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.icon = FluentIcon.DEVELOPER_TOOLS
+        self.icon = "icons/tasks/record.svg"
         self.name = "操作录制"
         self.description = "测试"
         self.group_name = "测试"

@@ -37,7 +37,7 @@ class AutoLeaveMissionTestTask(DNAOneTimeTask, CommissionsTask, BaseCombatTask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.icon = FluentIcon.CLOSE
+        self.icon = "icons/tasks/leave.svg"
         self.name = "退本测试"
         self.description = "测试"
         self.group_name = "测试"

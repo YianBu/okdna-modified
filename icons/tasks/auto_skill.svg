@@ -1,34 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
   <defs>
-    <linearGradient id="p1" x1="22" y1="6" x2="42" y2="58">
-      <stop stop-color="#9ADCF2"/>
-      <stop offset="1" stop-color="#14689E"/>
+    <linearGradient id="color" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#58CDFF"/>
+      <stop offset="1" stop-color="#4567EE"/>
+    </linearGradient>
+    <linearGradient id="shade" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#4567EE"/>
+      <stop offset="1" stop-color="#27419C"/>
+    </linearGradient>
+    <linearGradient id="xcolor" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#FFDC62"/>
+      <stop offset="1" stop-color="#F69421"/>
     </linearGradient>
   </defs>
-
-  <!-- orbit -->
-  <ellipse cx="32" cy="32" rx="23" ry="8.5" transform="rotate(-28 32 32)" fill="none" stroke="#9ADCF2" stroke-width="1.3" opacity="0.7"/>
-  <circle cx="51" cy="21.5" r="1.6" fill="#1E9AD6"/>
-  <circle cx="13" cy="42.5" r="1.6" fill="#9ADCF2"/>
-
-  <!-- continuous double helix passing BEHIND the star (compact height) -->
-  <g stroke-linecap="round" fill="none">
-    <path d="M29 9.5 C 26.5 12, 26.5 16, 32 19.5 C 40 25.5, 40 29.5, 32 32 C 24 34.5, 24 38.5, 32 44.5 C 37.5 48, 37.5 52, 35 54.5" stroke="url(#p1)" stroke-width="2"/>
-    <path d="M35 9.5 C 37.5 12, 37.5 16, 32 19.5 C 24 25.5, 24 29.5, 32 32 C 40 34.5, 40 38.5, 32 44.5 C 26.5 48, 26.5 52, 29 54.5" stroke="url(#p1)" stroke-width="2" opacity="0.45"/>
-    <path d="M28.2 12.8 L35.8 12.8" stroke="#9ADCF2" stroke-width="1.4"/>
-    <path d="M30.6 16.2 L33.4 16.2" stroke="#9ADCF2" stroke-width="1.3"/>
-    <path d="M30.6 47.8 L33.4 47.8" stroke="#9ADCF2" stroke-width="1.3"/>
-    <path d="M28.2 51.2 L35.8 51.2" stroke="#9ADCF2" stroke-width="1.4"/>
-  </g>
-  <circle cx="29" cy="9.5" r="1.4" fill="#9ADCF2"/>
-  <circle cx="35" cy="9.5" r="1.4" fill="#9ADCF2"/>
-  <circle cx="35" cy="54.5" r="1.4" fill="#9ADCF2"/>
-  <circle cx="29" cy="54.5" r="1.4" fill="#9ADCF2"/>
-
-  <!-- 8-point star, line style -->
-  <path d="M45 32 L37.4 34 L41.8 40.6 L35.4 37.4 L32 45 L28.6 37.4 L22.2 40.6 L26.6 34 L19 32 L26.6 30 L22.2 25.4 L28.6 28.6 L32 19 L35.4 28.6 L41.8 25.4 L37.4 30 Z"
-        fill="#FFFFFF" stroke="#1E9AD6" stroke-width="2" stroke-linejoin="round"/>
-  <!-- center gem -->
-  <path d="M32 27 L37 32 L32 37 L27 32 Z" fill="#E7F5FC" stroke="#1E9AD6" stroke-width="1.7" stroke-linejoin="round"/>
-  <path d="M32 27 L34.4 29.5 L32 32 L29.6 29.5 Z" fill="#9ADCF2" opacity="0.85"/>
+  <path d="M32 3 39 16 53 11 49 25 61 32 48 39 53 53 39 48 32 61 25 48 11 53 16 39 3 32 16 25 11 11 25 16Z" fill="url(#color)" stroke="#27419C" stroke-width="2.6"/>
+  <circle cx="32" cy="32" r="17" fill="url(#shade)" stroke="#D9FBFF" stroke-width="2.5"/>
+  <path d="M39 9 17 36H29L25 55 47 27H35Z" fill="url(#xcolor)" stroke="#A14C15" stroke-width="2.5"/>
+  <path d="M35 17 23 33H31Z" fill="#FFF8CE"/>
 </svg>

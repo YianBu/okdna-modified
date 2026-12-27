@@ -32,7 +32,7 @@ class AutoDungeonActionTestTask(DungeonActionMixin, DNAOneTimeTask, CommissionsT
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.icon = FluentIcon.FLAG
+        self.icon = "icons/tasks/action_test.svg"
         self.name = "行动逻辑测试"
         self.description = "测试"
         self.group_name = "测试"

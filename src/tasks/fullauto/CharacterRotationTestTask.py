@@ -30,7 +30,7 @@ class CharacterRotationTestTask(AutoHuntMoonTask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.icon = FluentIcon.DEVELOPER_TOOLS
+        self.icon = "icons/tasks/rotation.svg"
         self.name = "角色循环"
         self.description = "测试"
         self.group_name = "测试"

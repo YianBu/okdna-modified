@@ -21,6 +21,13 @@ import traceback
 def _per_monitor_dpi_aware() -> None:
     """Win32 coordinates must be physical pixels so they match the WGC frame."""
     try:
+        # PerMonitorV2: follow DPI changes of the child session's display (RDP reconnect
+        # or a differently scaled monitor) instead of being bitmap-stretched.
+        if ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            return
+    except Exception:
+        pass
+    try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
         try:

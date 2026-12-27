@@ -241,7 +241,8 @@ class WindowsGraphicsCaptureMethod(BaseWindowsCaptureMethod):
                     self.item = item
                     self.last_size = item.Size
                     delegate = TypedEventHandler(GraphicsCaptureItem, IInspectable).delegate(
-                        self.close)
+                        self._on_capture_item_closed)
+                    self._closed_handler = delegate
                     self.evtoken = item.add_Closed(delegate)
 
                     self.frame_pool = Direct3D11CaptureFramePool.CreateFreeThreaded(self.rtdevice,
@@ -283,6 +284,16 @@ class WindowsGraphicsCaptureMethod(BaseWindowsCaptureMethod):
         )
         self.rtdevice = CreateDirect3D11DeviceFromDXGIDevice(self.dxdevice)
         self.evtoken = None
+
+    def _on_capture_item_closed(self, *args):
+        """The captured window went away (closed, crashed or killed).
+
+        This runs on a Windows Graphics Capture thread. Releasing the last WinRT
+        objects right here can unload GraphicsCapture.dll while its callback is still
+        on the stack (0xC0000005 in GraphicsCapture.dll_unloaded, which took the whole
+        child-session agent down with the browser). Close on a worker thread instead.
+        """
+        threading.Thread(target=self.close, daemon=True, name='WGCCaptureClosed').start()
 
     def close(self):
         # _do_get_frame() composites child windows with BitBlt after receiving

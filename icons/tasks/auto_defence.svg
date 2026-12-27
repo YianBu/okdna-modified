@@ -1,34 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
   <defs>
-    <linearGradient id="p1" x1="22" y1="16" x2="42" y2="52">
-      <stop stop-color="#A3C4EE"/>
-      <stop offset="1" stop-color="#245398"/>
+    <linearGradient id="color" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#58CDFF"/>
+      <stop offset="1" stop-color="#4567EE"/>
+    </linearGradient>
+    <linearGradient id="shade" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#4567EE"/>
+      <stop offset="1" stop-color="#27419C"/>
+    </linearGradient>
+    <linearGradient id="xcolor" x1="20%" y1="0%" x2="75%" y2="100%">
+      <stop stop-color="#FFDC62"/>
+      <stop offset="1" stop-color="#F69421"/>
     </linearGradient>
   </defs>
-
-  <!-- heater shield, wide -->
-  <path d="M32 9.5 C 37 13, 42 14.5, 47 14.5 L47 32 C47 43, 40.5 49.5, 32 54.5 C23.5 49.5, 17 43, 17 32 L17 14.5 C22 14.5, 27 13, 32 9.5 Z"
-        fill="#FFFFFF" stroke="#3572C9" stroke-width="2.2" stroke-linejoin="round"/>
-  <!-- chief band -->
-  <path d="M17 14.5 C 22 14.5, 27 13, 32 9.5 C 37 13, 42 14.5, 47 14.5 L47 19 L17 19 Z"
-        fill="#EBF3FC" stroke="#3572C9" stroke-width="1.5" stroke-linejoin="round"/>
-  <g fill="#3572C9">
-    <circle cx="24" cy="16.8" r="1"/>
-    <circle cx="32" cy="16.8" r="1"/>
-    <circle cx="40" cy="16.8" r="1"/>
+  <path d="M32 3 Q44 11 57 12 L55 32 Q53 48 32 61 Q11 48 9 32 L7 12 Q20 11 32 3Z" fill="url(#color)" stroke="#27419C" stroke-width="3"/>
+  <path d="M32 5 Q19 13 9 13 L11 31 Q13 44 32 58 L32 51 16 29 15 18Z" fill="#D9FBFF"/>
+  <path d="M32 12 Q42 18 50 18 L48 32 Q46 43 32 52 Q18 43 16 32 L14 18 Q22 18 32 12Z" fill="url(#shade)" stroke="#27419C" stroke-width="2.5"/>
+  <path d="M32 14 V50 Q19 40 18 31 L16 20 Q25 19 32 14" fill="url(#color)"/>
+  <path d="M32 18 36 28 45 31 36 35 32 45 28 35 19 31 28 28Z" fill="#FFF8CE"/>
+  <g transform="translate(32 31)">
+    <path d="M0 -9 L6 0 0 9 -6 0Z" fill="url(#xcolor)" stroke="#A14C15" stroke-width="2.2"/>
+    <path d="M0 -8 V0 H-5Z" fill="#FFF8CE"/>
   </g>
-  <!-- inner bevel line -->
-  <path d="M20 22.5 H44 V32 C44 40.5, 39 45.5, 32 50 C25 45.5, 20 40.5, 20 32 Z" fill="none" stroke="#A3C4EE" stroke-width="1" opacity="0.7"/>
-
-  <!-- helix emblem centered on shield face -->
-  <g stroke-linecap="round" fill="none">
-    <path d="M32 21.5 C 26.5 24.5, 26.5 28.5, 32 31.5 C 37.5 34.5, 37.5 38.5, 32 41.5" stroke="url(#p1)" stroke-width="2"/>
-    <path d="M32 21.5 C 37.5 24.5, 37.5 28.5, 32 31.5 C 26.5 34.5, 26.5 38.5, 32 41.5" stroke="url(#p1)" stroke-width="2" opacity="0.45"/>
-    <path d="M27.8 26 L36.2 26" stroke="#A3C4EE" stroke-width="1.5"/>
-    <path d="M27.8 37 L36.2 37" stroke="#A3C4EE" stroke-width="1.5"/>
-  </g>
-  <circle cx="32" cy="21.5" r="1.4" fill="#3572C9"/>
-  <circle cx="32" cy="41.5" r="1.4" fill="#3572C9"/>
-  <!-- boss gem -->
-  <path d="M32 43.5 L35 47.5 L32 51.5 L29 47.5 Z" fill="#EBF3FC" stroke="#3572C9" stroke-width="1.5" stroke-linejoin="round"/>
 </svg>

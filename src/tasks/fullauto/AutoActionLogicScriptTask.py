@@ -38,7 +38,7 @@ class AutoActionLogicScriptTask(DNAOneTimeTask, CommissionsTask, BaseCombatTask)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.icon = FluentIcon.FLAG
+        self.icon = "icons/tasks/action_script.svg"
         self.name = "行动逻辑脚本测试"
         self.description = "测试"
         self.group_name = "测试"
